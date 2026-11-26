@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Serialization;
 using CoreUp.Application;
 using CoreUp.Domain;
 using CoreUp.Infrastructure.Persistence;
@@ -24,12 +25,20 @@ public sealed class NutritionGuidanceRequest
     [Range(100, 250)] public decimal? HeightCm { get; init; }
     [Range(30, 300)] public decimal? WeightKg { get; init; }
     [MaxLength(12)] public string[]? AvoidedFoods { get; init; }
+    public bool IncludeFoodBasket { get; init; }
 }
 
 public sealed record NutritionGuidanceResponse(string Status, string RuleVersion, FitnessGoal? Goal,
     decimal? ReeEstimateKcalPerDay, decimal? TdeeEstimateKcalPerDay, decimal? EnergyTargetKcalPerDay,
     IReadOnlyList<string> Guidance, IReadOnlyList<string> MissingInputs,
-    IReadOnlyList<string> Limits, IReadOnlyList<string> Sources);
+    IReadOnlyList<string> Limits, IReadOnlyList<string> Sources)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public FoodBasketStatus? FoodBasketStatus { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public GeneralIllustrativeFoodBasket? FoodBasket { get; init; }
+}
 
 public sealed class NutritionGuidanceService(CoreUpDbContext db, TimeProvider clock)
 {
@@ -92,9 +101,20 @@ public sealed class NutritionGuidanceService(CoreUpDbContext db, TimeProvider cl
             ? decimal.Round(10m * weight + 6.25m * height - 5m * age.Value +
                 (branch == EquationBranch.MaleCoefficient ? 5m : -161m), 1) : null;
         if (ree <= 0) ree = null;
-        return Reply("NeedsReviewedPolicy", goal, ree, guidance, missing,
+        var response = Reply("NeedsReviewedPolicy", goal, ree, guidance, missing,
             ["REE là ước tính năng lượng lúc nghỉ. Core-Up chưa có bảng hệ số hoạt động và policy mục tiêu định lượng được duyệt.",
              "Chỉ sử dụng số đo hiện tại do bạn cung cấp cho REE. Các món quen thuộc và khẩu phần cần thông tin thành phần đáng tin cậy."]);
+        if (!request.IncludeFoodBasket) return response;
+
+        var basket = IllustrativeFoodBasket.Create(request.Preference, goal, request.AvoidedFoods);
+        return response with
+        {
+            FoodBasket = basket,
+            Limits = basket is null
+                ? [..response.Limits, "Giỏ minh họa chưa có lựa chọn phù hợp với toàn bộ thực phẩm cần tránh. Hãy kiểm tra thành phần và chọn thực phẩm phù hợp với bạn."]
+                : response.Limits,
+            FoodBasketStatus = basket is null ? FoodBasketStatus.NeedsAvoidanceReview : FoodBasketStatus.Available
+        };
     }
 
     private static bool ValidEnum<T>(T? value) where T : struct, Enum => !value.HasValue || Enum.IsDefined(value.Value);
