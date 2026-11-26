@@ -2,6 +2,7 @@ using CoreUp.Application;
 using CoreUp.Infrastructure.Authentication;
 using CoreUp.Infrastructure.Email;
 using CoreUp.Infrastructure.Persistence;
+using CoreUp.Infrastructure.Premium;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -37,7 +38,15 @@ public static class DependencyInjection
         services.AddHostedService(sp => sp.GetRequiredService<SmtpEmailSender>());
         services.Configure<JwtOptions>(configuration.GetSection(JwtOptions.SectionName));
         services.AddScoped<IJwtTokenService, JwtTokenService>();
+        services.AddScoped<IGoogleTokenVerifier, GoogleTokenVerifier>();
         services.AddScoped<GoogleIdentityService>();
+        services.AddScoped<WeeklyCheckInService>();
+        services.AddScoped<TrainingRecommendationService>();
+        services.AddScoped<RecoveryScheduleService>();
+        services.AddScoped<NutritionGuidanceService>();
+        services.Configure<PremiumPaymentOptions>(configuration.GetSection("Payment"));
+        services.AddScoped<IPremiumPaymentProvider, LocalSandboxPaymentProvider>();
+        services.AddScoped<PremiumPaymentService>();
         return services;
     }
 }

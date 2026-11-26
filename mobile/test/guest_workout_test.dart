@@ -45,9 +45,16 @@ void main() {
       (workout.session!['exercises'] as List).first,
     );
     await workout.complete(first);
+    await expectLater(workout.end(durationSeconds: 61), throwsStateError);
+    expect(workout.session?['status'], isNull);
+    expect(workout.session?['completedExercises'], 1);
+    for (final exercise in (workout.session!['exercises'] as List).skip(1)) {
+      await workout.complete(Map<String, dynamic>.from(exercise));
+    }
     await workout.end(durationSeconds: 61);
 
-    expect(workout.session?['completedExercises'], 1);
+    expect(workout.session?['completedExercises'], 6);
+    expect(workout.session?['status'], 'Completed');
     expect(workout.session?['durationSeconds'], 61);
     expect(auth.token, isNull);
   });
@@ -69,10 +76,15 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.text('1 / 6'), findsOneWidget);
-    expect(find.text('HIỆP 1 / 2'), findsOneWidget);
-    expect(find.text('12'), findsOneWidget);
-    expect(find.text('LẦN'), findsOneWidget);
+    final first = (workout.session!['exercises'] as List).first;
+    expect(find.text('HOÀN THÀNH HIỆP'), findsNothing);
+    final start = find.text('BẮT ĐẦU');
+    await tester.scrollUntilVisible(start, 250);
+    await tester.tap(start);
+    await tester.pump();
+    expect(find.text('HIỆP 1 / ${first['targetSets']}'), findsOneWidget);
+    expect(find.text('${first['targetReps']} LẦN'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('HOÀN THÀNH HIỆP'), 250);
     expect(find.text('HOÀN THÀNH HIỆP'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

@@ -16,7 +16,8 @@ using Microsoft.OpenApi;
 
 EnvFile.Load();
 
-var builder = WebApplication.CreateBuilder(args);
+var seedDemo = args is ["--seed-demo"];
+var builder = WebApplication.CreateBuilder(seedDemo ? [] : args);
 builder.Logging.ClearProviders();
 builder.Logging.AddConsole();
 
@@ -107,6 +108,11 @@ builder.Services.AddRateLimiter(options =>
 });
 
 var app = builder.Build();
+if (seedDemo)
+{
+    await DemoAccountSetup.RunAsync(app, CancellationToken.None);
+    return;
+}
 app.UseMiddleware<ApiExceptionMiddleware>();
 
 if (app.Environment.IsDevelopment())

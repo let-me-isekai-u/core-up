@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Npgsql;
 
@@ -27,7 +28,7 @@ public sealed class PostgresFactAttribute : FactAttribute
 }
 
 [Collection("PostgreSQL")]
-public sealed class PostgresCoreCatalogTests
+public sealed partial class PostgresCoreCatalogTests
 {
     [PostgresFact]
     public async Task MigrationsAndHttpApis_KeepCoreScopeAuthenticationAndHistory()
@@ -79,25 +80,56 @@ public sealed class PostgresCoreCatalogTests
             Assert.Equal("Core", activated.GetProperty("muscleGroup").GetString());
             Assert.Equal(60, activated.GetProperty("defaultRestSeconds").GetInt32());
         }
-        var created = await client.PostAsJsonAsync("/api/profile", Profile("Beginner"));
-        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var created = await client.PostAsJsonAsync("/api/profile/fitness-assessment", Assessment("Beginner"));
+        Assert.Equal(HttpStatusCode.OK, created.StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/profile")).StatusCode);
         var firstPlan = await Json(await client.GetAsync("/api/workout-plans/active"));
-        AssertCorePlan(firstPlan, "single-leg-abdominal-press");
+        AssertCorePlan(firstPlan, "pelvic-tilt");
         var firstPlanId = firstPlan.GetProperty("id").GetString();
-        var start = await client.PostAsJsonAsync("/api/workout-sessions/start", new { workoutPlanId = firstPlanId });
-        // Keep the complete session flow under the actual existing API contract.
-        Assert.Equal(HttpStatusCode.OK, start.StatusCode);
-        var session = await Json(start);
+        var payload = new { workoutPlanId = firstPlanId, requestId = Guid.NewGuid() };
+        var session = await Json(await client.PostAsJsonAsync("/api/workout-sessions/start", payload));
         var sessionId = session.GetProperty("id").GetString();
+        var retry = await Json(await client.PostAsJsonAsync("/api/workout-sessions/start", payload));
+        Assert.Equal(sessionId, retry.GetProperty("id").GetString());
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsync($"/api/workout-sessions/{sessionId}/complete", null)).StatusCode);
+        var rows = session.GetProperty("exercises").EnumerateArray().ToArray();
+        var repetition = rows.First(x => x.GetProperty("targetReps").ValueKind == JsonValueKind.Number);
+        var timed = rows.First(x => x.GetProperty("targetDurationSeconds").ValueKind == JsonValueKind.Number);
+        foreach (var (row, sets, reps, duration) in new[] {
+            (repetition, repetition.GetProperty("targetSets").GetInt32() + 1, 0, 0),
+            (repetition, 0, 100, 0), (timed, 0, 0, 100) })
+        {
+            var rejected = await client.PutAsJsonAsync($"/api/workout-sessions/{sessionId}/exercises/{row.GetProperty("id").GetGuid()}",
+                new { completedSets = sets, completedReps = reps, completedDurationSeconds = duration, isCompleted = true });
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, rejected.StatusCode);
+        }
+        foreach (var row in rows)
+        {
+            var sets = row.GetProperty("targetSets").GetInt32();
+            var reps = row.GetProperty("targetReps");
+            var seconds = row.GetProperty("targetDurationSeconds");
+            var url = $"/api/workout-sessions/{sessionId}/exercises/{row.GetProperty("id").GetGuid()}";
+            var update = new { completedSets = sets, completedReps = reps.ValueKind == JsonValueKind.Null ? 0 : sets * reps.GetInt32(),
+                completedDurationSeconds = seconds.ValueKind == JsonValueKind.Null ? 0 : sets * seconds.GetInt32(), isCompleted = true };
+            Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync(url, update)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync(url, update)).StatusCode);
+        }
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await client.PostAsJsonAsync($"/api/workout-sessions/{sessionId}/complete",
+            new { activeTrainingSeconds = int.MaxValue })).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await client.PostAsync($"/api/workout-sessions/{sessionId}/complete", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync($"/api/workout-sessions/{sessionId}/complete", null)).StatusCode);
+        var abandoned = await Json(await client.PostAsJsonAsync("/api/workout-sessions/start", new { workoutPlanId = firstPlanId }));
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync($"/api/workout-sessions/{abandoned.GetProperty("id").GetGuid()}/cancel", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsync($"/api/workout-sessions/{abandoned.GetProperty("id").GetGuid()}/complete", null)).StatusCode);
+        Assert.Single((await Json(await client.GetAsync("/api/workout-sessions/history"))).EnumerateArray());
+        Assert.Equal(1, (await Json(await client.GetAsync("/api/progress/summary"))).GetProperty("totalWorkouts").GetInt32());
 
         foreach (var level in new[] { "Intermediate", "Advanced" })
         {
-            Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync("/api/profile", Profile(level))).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/api/profile/fitness-assessment", Assessment(level))).StatusCode);
             var plan = await Json(await client.PostAsync("/api/workout-plans/generate", null));
-            AssertCorePlan(plan, "double-leg-abdominal-press");
-            Assert.Equal("Intermediate", plan.GetProperty("difficulty").GetString());
+            AssertCorePlan(plan, level == "Intermediate" ? "double-leg-abdominal-press" : "hollow-body-hold");
+            Assert.Equal(level, plan.GetProperty("difficulty").GetString());
         }
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync($"/api/workout-plans/{firstPlanId}")).StatusCode);
         var oldSession = await Json(await client.GetAsync($"/api/workout-sessions/{sessionId}"));
@@ -123,7 +155,7 @@ public sealed class PostgresCoreCatalogTests
         await using var transaction = await context.Database.BeginTransactionAsync();
         var userId = Guid.Parse(auth.GetProperty("userId").GetString()!);
         var activeId = await context.WorkoutPlans.Where(x => x.UserId == userId && x.IsActive).Select(x => x.Id).SingleAsync();
-        await context.Exercises.Where(x => x.Slug == "supine-heel-slide" || x.Slug == "modified-knee-plank")
+        await context.Exercises.Where(x => x.Slug == "hollow-body-hold")
             .ExecuteUpdateAsync(x => x.SetProperty(e => e.IsActive, false));
         var error = await Assert.ThrowsAsync<AppException>(() =>
             new WorkoutPlanService(context).GenerateAsync(userId, default));
@@ -140,12 +172,12 @@ public sealed class PostgresCoreCatalogTests
         var db = scope.ServiceProvider.GetRequiredService<CoreUpDbContext>();
         await db.Database.MigrateAsync();
         await using var transaction = await db.Database.BeginTransactionAsync();
-        await db.Exercises.Where(x => x.Slug == "bent-knee-fallout").ExecuteDeleteAsync();
-        var alias = new Exercise
-        {
-            Id = Guid.NewGuid(), Name = "Single knee fallout", Slug = "custom-fallout", MuscleGroup = "Core",
-            IsActive = false, Description = "Preserve custom review", DefaultRestSeconds = 75, CreatedAt = DateTime.UtcNow
-        };
+        var alias = await db.Exercises.SingleAsync(x => x.Slug == "bent-knee-fallout");
+        alias.Name = "Single knee fallout";
+        alias.Slug = "custom-fallout";
+        alias.IsActive = false;
+        alias.Description = "Preserve custom review";
+        alias.DefaultRestSeconds = 75;
         var user = new User { Id = Guid.NewGuid(), Username = "fixture_" + Guid.NewGuid().ToString("N")[..16], Email = $"alias-{Guid.NewGuid():N}@example.invalid", PasswordHash = "test" };
         var session = new WorkoutSession
         {
@@ -172,10 +204,15 @@ public sealed class PostgresCoreCatalogTests
         await transaction.RollbackAsync();
     }
 
-    private static object Profile(string level) => new
+    private static object Assessment(string level) => new
     {
-        fullName = "Integration Test", heightCm = 165, weightKg = 90, fitnessLevel = level,
-        goal = "LoseWeight", trainingDaysPerWeek = 3, preferredWorkoutDurationMinutes = 30
+        fullName = "Integration Test", heightCm = 165, weightKg = 90, shareMeasurements = true,
+        userSelectedLevel = level, answers = level switch
+        {
+            "Advanced" => new[] { 2, 2, 2, 2, 2, 0, 0 },
+            "Intermediate" => new[] { 1, 1, 1, 1, 1, 0, 0 },
+            _ => new[] { 0, 1, 1, 0, 1, 0, 0 }
+        }
     };
 
     private static void AssertCorePlan(JsonElement plan, string press)
@@ -183,14 +220,15 @@ public sealed class PostgresCoreCatalogTests
         Assert.Contains("Core", plan.GetProperty("name").GetString());
         Assert.DoesNotContain("Full Body", plan.GetProperty("name").GetString());
         var exercises = plan.GetProperty("exercises").EnumerateArray().ToList();
-        Assert.Equal(4, exercises.Count);
+        Assert.Equal(6, exercises.Count);
         Assert.Contains(exercises, x => x.GetProperty("exercise").GetProperty("slug").GetString() == press);
         Assert.All(exercises, x =>
         {
             Assert.Equal("Core", x.GetProperty("exercise").GetProperty("muscleGroup").GetString());
-            Assert.Equal(60, x.GetProperty("restSeconds").GetInt32());
+            Assert.Equal(x.GetProperty("exercise").GetProperty("defaultRestSeconds").GetInt32(),
+                x.GetProperty("restSeconds").GetInt32());
         });
-        Assert.InRange(plan.GetProperty("estimatedDurationMinutes").GetInt32(), 1, 15);
+        Assert.InRange(plan.GetProperty("estimatedDurationMinutes").GetInt32(), 1, 180);
     }
 
     private static async Task<JsonElement> Json(HttpResponseMessage response)
@@ -208,6 +246,8 @@ public sealed class PostgresCoreCatalogTests
         return new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Development");
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(
+                new Dictionary<string, string?> { ["Auth:RequireRegistrationOtp"] = "true" }));
             builder.ConfigureServices(services =>
             {
                 services.Configure<OtpOptions>(o => o.Key = "test-only-otp-secret-32-bytes-not-for-production");

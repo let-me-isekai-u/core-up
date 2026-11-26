@@ -74,6 +74,7 @@ public sealed class WorkoutPlan
     public int EstimatedDurationMinutes { get; set; }
     public bool IsActive { get; set; }
     public bool IsGenerated { get; set; }
+    public bool IsPremium { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime? UpdatedAt { get; set; }
     public User User { get; set; } = null!;
@@ -104,6 +105,10 @@ public sealed class WorkoutSession
     public DateTime? CompletedAt { get; set; }
     public WorkoutSessionStatus Status { get; set; }
     public int DurationSeconds { get; set; }
+    public int? ActiveTrainingSeconds { get; set; }
+    public Guid Revision { get; set; }
+    public Guid? StartRequestId { get; set; }
+    public Guid? ScheduleDayId { get; set; }
     public int TotalExercises { get; set; }
     public int CompletedExercises { get; set; }
     public int TotalSets { get; set; }

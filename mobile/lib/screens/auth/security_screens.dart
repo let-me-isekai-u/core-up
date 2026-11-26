@@ -428,7 +428,7 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
       _confirm = TextEditingController();
   final _form = GlobalKey<FormState>();
   bool _busy = false;
-  bool _otpError = false, _otpSuccess = false;
+  bool _otpSuccess = false;
   String? _message;
   @override
   void dispose() {
@@ -492,7 +492,6 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
                       return;
                     setState(() {
                       _busy = true;
-                      _otpError = false;
                       _otpSuccess = false;
                     });
                     final ok = await auth.securityAction('change-password', {
@@ -505,7 +504,6 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
                       setState(() {
                         _busy = false;
                         _message = auth.error;
-                        _otpError = true;
                       });
                       return;
                     }

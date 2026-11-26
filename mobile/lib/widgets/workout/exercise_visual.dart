@@ -56,7 +56,7 @@ class _ExerciseVisualState extends State<ExerciseVisual>
       _controller.stop();
     } else if (!_controller.isAnimating) {
       // Demonstration cadence only; never controls reps, workout or rest clocks.
-      _controller.duration = Duration(milliseconds: 750 * artwork!.sequence.length);
+      _controller.duration = Duration(milliseconds: 750 * artwork.sequence.length);
       _controller.repeat();
     }
   }

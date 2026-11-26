@@ -7,7 +7,7 @@ public sealed class WorkoutPlanService(IApplicationDbContext db)
 {
     public async Task<IReadOnlyList<WorkoutPlanSummaryResponse>> GetAllAsync(Guid userId, CancellationToken ct) =>
         await db.WorkoutPlans.AsNoTracking()
-            .Where(x => x.UserId == userId)
+            .Where(x => x.UserId == userId && !x.IsPremium)
             .OrderByDescending(x => x.CreatedAt)
             .Select(x => new WorkoutPlanSummaryResponse(x.Id, x.Name, x.Goal, x.Difficulty,
                 x.EstimatedDurationMinutes, x.IsActive, x.IsGenerated, x.Exercises.Count))
@@ -24,6 +24,7 @@ public sealed class WorkoutPlanService(IApplicationDbContext db)
     {
         var plan = await PlanQuery().SingleOrDefaultAsync(x => x.UserId == userId && x.Id == id, ct)
             ?? throw new AppException(404, "Workout plan was not found.");
+        if (plan.IsPremium) await PremiumAccess.RequireAsync(db, userId, DateTime.UtcNow, ct);
         return Map(plan);
     }
 

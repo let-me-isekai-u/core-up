@@ -38,7 +38,7 @@ public sealed class UsernameAuthenticationTests
         {
             var user = await scope.ServiceProvider.GetRequiredService<CoreUpDbContext>().Users.SingleAsync(x => x.Id == id);
             Assert.NotEqual(password, user.PasswordHash);
-            Assert.NotEqual(PasswordVerificationResult.Failed, new PasswordHasher<User>().VerifyHashedPassword(user, user.PasswordHash, password));
+            Assert.NotEqual(PasswordVerificationResult.Failed, new PasswordHasher<User>().VerifyHashedPassword(user, Assert.IsType<string>(user.PasswordHash), password));
         }
         Assert.Equal(HttpStatusCode.Conflict, (await Register(name, "different" + email)).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, (await Register(name.ToUpperInvariant(), "other" + email)).StatusCode);
@@ -126,27 +126,43 @@ public sealed class UsernameAuthenticationTests
                 VALUES (gen_random_uuid(),'22222222-2222-2222-2222-222222222222','00000000-0000-0000-0000-000000000014',1,1,1,10,10,0,60,true);
                 """);
             var tables = new[] { "user_profiles", "weight_records", "workout_plans", "workout_plan_exercises", "workout_sessions", "workout_session_exercises" };
+            async Task<string> ReadLegacyRows(string table)
+            {
+                var row = table switch
+                {
+                    "user_profiles" => "(to_jsonb(t) - ARRAY['QuestionnaireVersion','QuestionnaireAnswers','QuestionnaireCompletedAt'])",
+                    "workout_plans" => "(to_jsonb(t) - 'IsPremium')",
+                    "workout_sessions" => "(to_jsonb(t) - ARRAY['Revision','ActiveTrainingSeconds','StartRequestId','ScheduleDayId'])",
+                    _ => "to_jsonb(t)"
+                };
+                await using var command = new NpgsqlCommand($"SELECT jsonb_agg({row} ORDER BY \"Id\")::text FROM {table} t", connection);
+                return (string)(await command.ExecuteScalarAsync())!;
+            }
             var snapshots = new Dictionary<string, string>();
             foreach (var table in tables)
-                snapshots[table] = (string)(await new NpgsqlCommand($"SELECT jsonb_agg(to_jsonb(t) ORDER BY \"Id\")::text FROM {table} t", connection).ExecuteScalarAsync())!;
-            async Task<string> Snapshot() => (string)(await new NpgsqlCommand("SELECT jsonb_agg(to_jsonb(u) - 'Username' - 'NormalizedUsername' - 'EmailVerified' - 'VerificationRequired' - 'TokenVersion' ORDER BY \"Id\")::text FROM users u", connection).ExecuteScalarAsync())!;
+                snapshots[table] = await ReadLegacyRows(table);
+            async Task<string> Snapshot() => (string)(await new NpgsqlCommand(
+                "SELECT jsonb_agg(to_jsonb(u) - ARRAY['Username','NormalizedUsername','EmailVerified','VerificationRequired','TokenVersion','Role','AccountState'] ORDER BY \"Id\")::text FROM users u",
+                connection).ExecuteScalarAsync())!;
             var before = await Snapshot();
             var catalogBefore = (string)(await new NpgsqlCommand("SELECT jsonb_agg(to_jsonb(e) ORDER BY \"Id\")::text FROM exercises e", connection).ExecuteScalarAsync())!;
             await migrator.MigrateAsync();
             Assert.Equal(before, await Snapshot());
             foreach (var table in tables)
-                Assert.Equal(snapshots[table], await new NpgsqlCommand($"SELECT jsonb_agg(to_jsonb(t) ORDER BY \"Id\")::text FROM {table} t", connection).ExecuteScalarAsync());
+                Assert.Equal(snapshots[table], await ReadLegacyRows(table));
             Assert.Equal(catalogBefore, await new NpgsqlCommand("SELECT jsonb_agg(to_jsonb(e) ORDER BY \"Id\")::text FROM exercises e", connection).ExecuteScalarAsync());
             var users = await db.Users.AsNoTracking().ToListAsync();
             Assert.Equal(3, users.Select(x => x.NormalizedUsername).Distinct().Count());
             Assert.All(users, x => Assert.Matches("^[A-Za-z0-9_]{3,24}$", x.Username));
             var legacy = users.Single(x => x.Id == id);
             Assert.Equal(hash, legacy.PasswordHash);
+            Assert.Equal("Active", legacy.AccountState);
+            Assert.Equal(ApplicationRole.User, legacy.Role);
             var service = new CoreUp.Application.AuthService(db, new PasswordHasher<User>(), new TestTokens());
             var restored = await service.LoginAsync(new CoreUp.Application.LoginRequest { Username = legacy.Username.ToUpperInvariant(), Password = "OldPassword-123!" }, default);
             Assert.Equal(id, restored.UserId);
             Assert.False(restored.NeedsProfile);
-            Assert.NotEqual(PasswordVerificationResult.Failed, new PasswordHasher<User>().VerifyHashedPassword(legacy, legacy.PasswordHash, "OldPassword-123!"));
+            Assert.NotEqual(PasswordVerificationResult.Failed, new PasswordHasher<User>().VerifyHashedPassword(legacy, Assert.IsType<string>(legacy.PasswordHash), "OldPassword-123!"));
             await migrator.MigrateAsync();
             Assert.Equal(before, await Snapshot());
         }

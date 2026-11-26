@@ -84,7 +84,8 @@ public sealed class AccountSecurityTests
             db.Users.Add(legacy); await db.SaveChangesAsync();
             using var oldClient = factory.CreateClient();
             var login = await Json(await oldClient.PostAsJsonAsync("/api/auth/login", new { username = legacy.Username, password = "Password-123!" }));
-            Assert.True(login.GetProperty("needsEmailVerification").GetBoolean());
+            // Optional legacy verification must not trigger the mandatory sign-in gate.
+            Assert.False(login.GetProperty("needsEmailVerification").GetBoolean());
             Assert.False(login.GetProperty("verificationRequired").GetBoolean());
             oldClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", login.GetProperty("accessToken").GetString());
             Assert.Equal(HttpStatusCode.OK, (await oldClient.GetAsync("/api/exercises")).StatusCode);

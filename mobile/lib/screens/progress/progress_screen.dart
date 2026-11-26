@@ -8,15 +8,24 @@ class ProgressScreen extends StatefulWidget {
 
 class _ProgressScreenState extends State<ProgressScreen> {
   var _tab = 0;
-  var _loading = false;
+  var _loading = true;
+  var _loadFailed = false;
+
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (!context.read<AuthProvider>().isAuthenticated) return;
-      setState(() => _loading = true);
-      await withMinimumLoading(context.read<WorkoutProvider>().loadProgress);
-      if (mounted) setState(() => _loading = false);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && context.read<AuthProvider>().isAuthenticated) _loadProgress();
+    });
+  }
+
+  Future<void> _loadProgress() async {
+    setState(() => _loading = true);
+    final loaded = await withMinimumLoading(context.read<WorkoutProvider>().loadProgress);
+    if (!mounted) return;
+    setState(() {
+      _loading = false;
+      _loadFailed = !loaded;
     });
   }
 
@@ -78,6 +87,17 @@ class _ProgressScreenState extends State<ProgressScreen> {
     if (_loading) {
       return const CoreUpChibiLoading(message: 'Đang tải tiến trình...');
     }
+    if (_loadFailed) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('Không tải được tiến độ.'),
+            TextButton(onPressed: _loadProgress, child: const Text('Thử lại')),
+          ],
+        ),
+      );
+    }
     final data = context.watch<WorkoutProvider>();
     return SafeArea(
       child: ListView(
@@ -113,7 +133,7 @@ class _ProgressScreenState extends State<ProgressScreen> {
             ),
             const SizedBox(height: 12),
             Row(children: [
-              StatCard('TỔNG PHÚT TẬP', (data.progress?['totalTrainingMinutes'] ?? 0).toString()),
+              StatCard('TỔNG PHÚT BUỔI TẬP', (data.progress?['totalElapsedSessionMinutes'] ?? data.progress?['totalTrainingMinutes'] ?? 0).toString()),
               const SizedBox(width: 10),
               StatCard('CHUỖI NGÀY', (data.progress?['currentStreakDays'] ?? 0).toString()),
             ]),

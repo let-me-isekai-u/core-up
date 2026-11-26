@@ -20,10 +20,14 @@ public sealed class GoogleLinkRequest
     [Required, MaxLength(128)] public string CurrentPassword { get; init; } = "";
 }
 
-public sealed class GoogleIdentityService(CoreUpDbContext db, IConfiguration config,
-    IJwtTokenService tokens, IPasswordHasher<User> passwords, AccountSecurityService security)
+public interface IGoogleTokenVerifier
 {
-    private async Task<GoogleJsonWebSignature.Payload> Validate(string token)
+    Task<GoogleJsonWebSignature.Payload> VerifyAsync(string token);
+}
+
+public sealed class GoogleTokenVerifier(IConfiguration config) : IGoogleTokenVerifier
+{
+    public async Task<GoogleJsonWebSignature.Payload> VerifyAsync(string token)
     {
         var audiences = config.GetSection("Google:ClientIds").Get<string[]>() ?? [];
         if (audiences.Length == 0 || audiences.Any(string.IsNullOrWhiteSpace))
@@ -47,9 +51,14 @@ public sealed class GoogleIdentityService(CoreUpDbContext db, IConfiguration con
         }
     }
 
+}
+
+public sealed class GoogleIdentityService(CoreUpDbContext db, IGoogleTokenVerifier verifier,
+    IJwtTokenService tokens, IPasswordHasher<User> passwords, AccountSecurityService security)
+{
     public async Task<AuthResponse> SignInAsync(string token, CancellationToken ct)
     {
-        var identity = await Validate(token);
+        var identity = await verifier.VerifyAsync(token);
         var login = await db.ExternalLogins.AsNoTracking().SingleOrDefaultAsync(x => x.Provider == "Google" && x.ProviderSubject == identity.Subject, ct);
         User user;
         if (login != null) {
@@ -70,6 +79,8 @@ public sealed class GoogleIdentityService(CoreUpDbContext db, IConfiguration con
                 throw new AppException(409, "Thông tin tài khoản vừa thay đổi. Thử đăng nhập lại; không tự liên kết theo email.");
             }
         }
+        if (user.AccountState != "Active")
+            throw new AppException(403, "Tài khoản đã bị hạn chế.");
         if (!user.EmailVerified) {
             try { await security.SendVerificationAsync(user.Id, ct); }
             catch (AppException ex) when (ex.StatusCode is 409 or 429 or 503) { }
@@ -80,10 +91,10 @@ public sealed class GoogleIdentityService(CoreUpDbContext db, IConfiguration con
     public async Task LinkAsync(Guid userId, GoogleLinkRequest request, CancellationToken ct)
     {
         var user = await db.Users.SingleAsync(x => x.Id == userId, ct);
-        if (!user.EmailVerified || string.IsNullOrEmpty(user.PasswordHash) ||
+        if (user.AccountState != "Active" || !user.EmailVerified || string.IsNullOrEmpty(user.PasswordHash) ||
             passwords.VerifyHashedPassword(user, user.PasswordHash, request.CurrentPassword) == PasswordVerificationResult.Failed)
             throw new AppException(403, "Cần tài khoản đã xác minh và mật khẩu Core-Up hiện tại để liên kết.");
-        var identity = await Validate(request.IdToken);
+        var identity = await verifier.VerifyAsync(request.IdToken);
         if (!string.Equals(user.Email, identity.Email.Trim(), StringComparison.OrdinalIgnoreCase))
             throw new AppException(409, "Chọn Google có cùng email với tài khoản Core-Up.");
         var existing = await db.ExternalLogins.Where(x => x.Provider == "Google" &&

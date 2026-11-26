@@ -22,8 +22,10 @@ public sealed class WorkoutSessionsController(WorkoutSessionService sessions) : 
         Ok(await sessions.UpdateExerciseAsync(CurrentUserId, sessionId, sessionExerciseId, request, ct));
 
     [HttpPost("{id:guid}/complete")]
-    public async Task<ActionResult<WorkoutSessionResponse>> Complete(Guid id, CancellationToken ct) =>
-        Ok(await sessions.CompleteAsync(CurrentUserId, id, ct));
+    public async Task<ActionResult<WorkoutSessionResponse>> Complete(Guid id,
+        [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] CompleteWorkoutRequest? request,
+        CancellationToken ct) =>
+        Ok(await sessions.CompleteAsync(CurrentUserId, id, ct, request?.ActiveTrainingSeconds));
 
     [HttpPost("{id:guid}/cancel")]
     public async Task<ActionResult<WorkoutSessionResponse>> Cancel(Guid id, CancellationToken ct) =>

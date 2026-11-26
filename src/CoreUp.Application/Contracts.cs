@@ -62,6 +62,13 @@ public sealed record WorkoutPlanResponse(
 public sealed class StartWorkoutRequest
 {
     public Guid WorkoutPlanId { get; init; }
+    public Guid? RequestId { get; init; }
+    public Guid? ScheduleDayId { get; init; }
+}
+
+public sealed class CompleteWorkoutRequest
+{
+    [Range(0, int.MaxValue)] public int? ActiveTrainingSeconds { get; init; }
 }
 
 public sealed class UpdateWorkoutExerciseRequest
@@ -83,12 +90,19 @@ public sealed record WorkoutSessionResponse(
     DateTime? CompletedAt, WorkoutSessionStatus Status, int DurationSeconds,
     int TotalExercises, int CompletedExercises, int TotalSets,
     int CompletedSets, int TotalReps,
-    IReadOnlyList<WorkoutSessionExerciseResponse> Exercises);
+    IReadOnlyList<WorkoutSessionExerciseResponse> Exercises,
+    int? ActiveTrainingSeconds = null)
+{
+    public int ElapsedDurationSeconds => DurationSeconds;
+}
 
 public sealed record WorkoutHistoryResponse(
     Guid Id, string? WorkoutName, DateTime StartedAt, DateTime? CompletedAt,
     int DurationSeconds, int CompletedExercises, int TotalExercises,
-    int CompletedSets, int TotalReps);
+    int CompletedSets, int TotalReps, int? ActiveTrainingSeconds = null)
+{
+    public int ElapsedDurationSeconds => DurationSeconds;
+}
 
 public sealed class AddWeightRecordRequest
 {
@@ -100,7 +114,11 @@ public sealed record WeightHistoryPoint(DateOnly Date, decimal WeightKg);
 public sealed record ProgressSummaryResponse(
     decimal? CurrentWeightKg, decimal? TargetWeightKg, int TotalWorkouts,
     int WorkoutsThisWeek, int TotalTrainingMinutes, int CurrentStreakDays,
-    IReadOnlyList<WeightHistoryPoint> WeightHistory);
+    IReadOnlyList<WeightHistoryPoint> WeightHistory,
+    int? TotalActiveTrainingSeconds = null, int WorkoutsWithActiveTime = 0)
+{
+    public int TotalElapsedSessionMinutes => TotalTrainingMinutes;
+}
 
 public sealed class EmailRequest
 {

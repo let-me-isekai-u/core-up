@@ -11,6 +11,12 @@ public sealed class CoreUpDbContext(DbContextOptions<CoreUpDbContext> options)
     public DbSet<PremiumEntitlement> PremiumEntitlements => Set<PremiumEntitlement>();
     public DbSet<AdminAuditEvent> AdminAuditEvents => Set<AdminAuditEvent>();
 
+    public DbSet<PremiumPaymentOrder> PremiumPaymentOrders => Set<PremiumPaymentOrder>();
+    public DbSet<CheckInReminder> CheckInReminders => Set<CheckInReminder>();
+    public DbSet<WeeklyCheckIn> WeeklyCheckIns => Set<WeeklyCheckIn>();
+    public DbSet<TrainingProposal> TrainingProposals => Set<TrainingProposal>();
+    public DbSet<CoreCalendarDay> CoreCalendarDays => Set<CoreCalendarDay>();
+
     public DbSet<EmailChallenge> EmailChallenges => Set<EmailChallenge>();
     public DbSet<User> Users => Set<User>();
     public DbSet<UserProfile> UserProfiles => Set<UserProfile>();
@@ -32,6 +38,7 @@ public sealed class CoreUpDbContext(DbContextOptions<CoreUpDbContext> options)
     {
         base.OnModelCreating(modelBuilder);
         AccountAccessModel.Configure(modelBuilder);
+        PremiumPlanningModel.Configure(modelBuilder);
 
         modelBuilder.Entity<User>(entity =>
         {
@@ -117,6 +124,8 @@ public sealed class CoreUpDbContext(DbContextOptions<CoreUpDbContext> options)
             entity.ToTable("workout_sessions");
             entity.HasKey(x => x.Id);
             entity.Property(x => x.Status).HasConversion<string>().HasMaxLength(20);
+            entity.Property(x => x.Revision).IsConcurrencyToken();
+            entity.HasIndex(x => new { x.UserId, x.StartRequestId }).IsUnique();
             entity.HasIndex(x => new { x.UserId, x.StartedAt });
             entity.HasOne(x => x.User).WithMany(x => x.WorkoutSessions).HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
             entity.HasOne(x => x.WorkoutPlan).WithMany().HasForeignKey(x => x.WorkoutPlanId).OnDelete(DeleteBehavior.SetNull);

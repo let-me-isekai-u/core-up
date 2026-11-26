@@ -35,7 +35,7 @@ public sealed class WeightProgressService(IApplicationDbContext db)
         var profile = await db.UserProfiles.AsNoTracking().SingleOrDefaultAsync(x => x.UserId == userId, ct);
         var completed = await db.WorkoutSessions.AsNoTracking()
             .Where(x => x.UserId == userId && x.Status == WorkoutSessionStatus.Completed)
-            .Select(x => new { x.CompletedAt, x.DurationSeconds }).ToListAsync(ct);
+            .Select(x => new { x.CompletedAt, x.DurationSeconds, x.ActiveTrainingSeconds }).ToListAsync(ct);
         var weights = await db.WeightRecords.AsNoTracking().Where(x => x.UserId == userId)
             .OrderBy(x => x.RecordedAt).ToListAsync(ct);
 
@@ -52,6 +52,8 @@ public sealed class WeightProgressService(IApplicationDbContext db)
             profile?.WeightKg, profile?.TargetWeightKg, completed.Count,
             completed.Count(x => x.CompletedAt.HasValue && DateOnly.FromDateTime(x.CompletedAt.Value) >= weekStart),
             (int)Math.Round(completed.Sum(x => x.DurationSeconds) / 60d), streak,
-            weights.Select(x => new WeightHistoryPoint(DateOnly.FromDateTime(x.RecordedAt), x.WeightKg)).ToList());
+            weights.Select(x => new WeightHistoryPoint(DateOnly.FromDateTime(x.RecordedAt), x.WeightKg)).ToList(),
+            completed.Any(x => x.ActiveTrainingSeconds.HasValue) ? completed.Sum(x => x.ActiveTrainingSeconds) : null,
+            completed.Count(x => x.ActiveTrainingSeconds.HasValue));
     }
 }

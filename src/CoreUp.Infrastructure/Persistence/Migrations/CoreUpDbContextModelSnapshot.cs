@@ -22,18 +22,6 @@ namespace CoreUp.Infrastructure.Persistence.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
-            modelBuilder.Entity("CoreUp.Domain.PremiumDemoRequest", b => {
-                b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
-                b.Property<Guid>("UserId").HasColumnType("uuid");
-                b.Property<string>("Status").IsRequired().HasMaxLength(16).HasColumnType("character varying(16)");
-                b.Property<string>("Reason").IsRequired().HasMaxLength(1000).HasColumnType("character varying(1000)");
-                b.Property<int>("Revision").IsConcurrencyToken().HasColumnType("integer");
-                b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
-                b.Property<DateTime?>("DecidedAt").HasColumnType("timestamp with time zone");
-                b.HasKey("Id"); b.HasIndex("UserId").IsUnique().HasFilter("\"Status\" = 'Pending'"); b.ToTable("premium_demo_requests");
-                b.HasOne("CoreUp.Domain.User", null).WithMany().HasForeignKey("UserId").OnDelete(DeleteBehavior.Restrict).IsRequired();
-            });
-
             modelBuilder.Entity("CoreUp.Domain.AdminAuditEvent", b =>
                 {
                     b.Property<Guid>("Id")
@@ -76,6 +64,78 @@ namespace CoreUp.Infrastructure.Persistence.Migrations
                     b.HasIndex("TargetUserId", "CreatedAt");
 
                     b.ToTable("admin_audit_events", (string)null);
+                });
+
+            modelBuilder.Entity("CoreUp.Domain.CheckInReminder", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("DayOfWeek")
+                        .HasMaxLength(12)
+                        .HasColumnType("character varying(12)");
+
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("boolean");
+
+                    b.Property<TimeOnly?>("LocalTime")
+                        .HasColumnType("time without time zone");
+
+                    b.Property<string>("TimeZoneId")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("UserId");
+
+                    b.ToTable("check_in_reminders", (string)null);
+                });
+
+            modelBuilder.Entity("CoreUp.Domain.CoreCalendarDay", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsCurrent")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<DateOnly>("LocalDate")
+                        .HasColumnType("date");
+
+                    b.Property<DateOnly?>("RescheduledTo")
+                        .HasColumnType("date");
+
+                    b.Property<string>("TimeZoneId")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("WorkoutPlanId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("WorkoutPlanId");
+
+                    b.HasIndex("UserId", "LocalDate")
+                        .IsUnique()
+                        .HasFilter("\"IsCurrent\"");
+
+                    b.ToTable("core_calendar_days", (string)null);
                 });
 
             modelBuilder.Entity("CoreUp.Domain.EmailChallenge", b =>
@@ -737,6 +797,44 @@ namespace CoreUp.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("CoreUp.Domain.PremiumDemoRequest", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("DecidedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<int>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId")
+                        .IsUnique()
+                        .HasFilter("\"Status\" = 'Pending'");
+
+                    b.ToTable("premium_demo_requests", (string)null);
+                });
+
             modelBuilder.Entity("CoreUp.Domain.PremiumEntitlement", b =>
                 {
                     b.Property<Guid>("Id")
@@ -798,18 +896,148 @@ namespace CoreUp.Infrastructure.Persistence.Migrations
                         {
                             t.HasCheckConstraint("CK_premium_dates", "\"ExpiresAt\" IS NULL OR \"ExpiresAt\" > \"GrantedAt\"");
 
-                            t.HasCheckConstraint("CK_premium_source", "\"Source\" = 'AdminDemoGrant'");
+                            t.HasCheckConstraint("CK_premium_source", "\"Source\" IN ('AdminDemoGrant', 'SandboxBankTransfer')");
 
                             t.HasCheckConstraint("CK_premium_state", "(\"Status\" = 'Active' AND \"RevokedAt\" IS NULL AND \"RevokedByAdminId\" IS NULL) OR (\"Status\" = 'Revoked' AND \"RevokedAt\" IS NOT NULL AND \"RevocationReason\" IS NOT NULL AND length(\"RevocationReason\") > 0)");
                         });
                 });
 
-            modelBuilder.Entity("CoreUp.Domain.User", b =>
+            modelBuilder.Entity("CoreUp.Domain.PremiumPaymentOrder", b =>
                 {
-                    b.Property<string>("AccountState").IsRequired().ValueGeneratedOnAdd().HasMaxLength(24).HasColumnType("character varying(24)").HasDefaultValue("Active");
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
+
+                    b.Property<long>("Amount")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("CheckoutUrl")
+                        .HasMaxLength(2048)
+                        .HasColumnType("character varying(2048)");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .HasMaxLength(3)
+                        .HasColumnType("character varying(3)");
+
+                    b.Property<int>("EntitlementDays")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("ExpiresAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Product")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("ProviderOrderReference")
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.Property<string>("State")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<string>("TransactionReference")
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("VerifiedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("Provider", "ProviderOrderReference")
+                        .IsUnique();
+
+                    b.HasIndex("Provider", "TransactionReference")
+                        .IsUnique();
+
+                    b.ToTable("premium_payment_orders", (string)null);
+                });
+
+            modelBuilder.Entity("CoreUp.Domain.TrainingProposal", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("BaseAcceptedProposalId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("BaseRescheduleId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("CheckInId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("DecidedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("EntitlementRevision")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("ProfileVersionUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Snapshot")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("State")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("WorkoutPlanId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CheckInId");
+
+                    b.HasIndex("WorkoutPlanId");
+
+                    b.HasIndex("UserId", "CreatedAtUtc");
+
+                    b.ToTable("training_proposals", (string)null);
+                });
+
+            modelBuilder.Entity("CoreUp.Domain.User", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("AccountState")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)")
+                        .HasDefaultValue("Active");
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -982,6 +1210,85 @@ namespace CoreUp.Infrastructure.Persistence.Migrations
                     b.ToTable("user_profiles", (string)null);
                 });
 
+            modelBuilder.Entity("CoreUp.Domain.WeeklyCheckIn", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<int?>("AvailabilityMask")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal?>("Bmi")
+                        .HasColumnType("numeric");
+
+                    b.Property<string>("ConsentVersion")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)");
+
+                    b.Property<int?>("Fatigue")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal?>("HeightCm")
+                        .HasColumnType("numeric");
+
+                    b.Property<DateOnly>("LocalDate")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<bool?>("PainOrLimitation")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime>("RecordedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Recovery")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<int?>("Rpe")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("SleepQuality")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)");
+
+                    b.Property<decimal?>("TargetWeightKg")
+                        .HasColumnType("numeric");
+
+                    b.Property<string>("TimeZoneId")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal?>("WaistCm")
+                        .HasColumnType("numeric");
+
+                    b.Property<DateOnly>("WeekStart")
+                        .HasColumnType("date");
+
+                    b.Property<decimal?>("WeightKg")
+                        .HasColumnType("numeric");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "WeekStart")
+                        .IsUnique();
+
+                    b.ToTable("weekly_check_ins", (string)null);
+                });
+
             modelBuilder.Entity("CoreUp.Domain.WeightRecord", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1034,6 +1341,9 @@ namespace CoreUp.Infrastructure.Persistence.Migrations
                         .HasColumnType("boolean");
 
                     b.Property<bool>("IsGenerated")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("IsPremium")
                         .HasColumnType("boolean");
 
                     b.Property<string>("Name")
@@ -1101,6 +1411,9 @@ namespace CoreUp.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<int?>("ActiveTrainingSeconds")
+                        .HasColumnType("integer");
+
                     b.Property<DateTime?>("CompletedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -1112,6 +1425,16 @@ namespace CoreUp.Infrastructure.Persistence.Migrations
 
                     b.Property<int>("DurationSeconds")
                         .HasColumnType("integer");
+
+                    b.Property<Guid>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("ScheduleDayId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("StartRequestId")
+                        .HasColumnType("uuid");
 
                     b.Property<DateTime>("StartedAt")
                         .HasColumnType("timestamp with time zone");
@@ -1138,7 +1461,14 @@ namespace CoreUp.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("ScheduleDayId")
+                        .IsUnique()
+                        .HasFilter("\"ScheduleDayId\" IS NOT NULL AND \"Status\" <> 'Cancelled'");
+
                     b.HasIndex("WorkoutPlanId");
+
+                    b.HasIndex("UserId", "StartRequestId")
+                        .IsUnique();
 
                     b.HasIndex("UserId", "StartedAt");
 
@@ -1208,6 +1538,30 @@ namespace CoreUp.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("CoreUp.Domain.CheckInReminder", b =>
+                {
+                    b.HasOne("CoreUp.Domain.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("CoreUp.Domain.CoreCalendarDay", b =>
+                {
+                    b.HasOne("CoreUp.Domain.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("CoreUp.Domain.WorkoutPlan", null)
+                        .WithMany()
+                        .HasForeignKey("WorkoutPlanId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("CoreUp.Domain.EmailChallenge", b =>
                 {
                     b.HasOne("CoreUp.Domain.User", "User")
@@ -1217,6 +1571,15 @@ namespace CoreUp.Infrastructure.Persistence.Migrations
                         .IsRequired();
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("CoreUp.Domain.PremiumDemoRequest", b =>
+                {
+                    b.HasOne("CoreUp.Domain.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("CoreUp.Domain.PremiumEntitlement", b =>
@@ -1238,6 +1601,35 @@ namespace CoreUp.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("CoreUp.Domain.PremiumPaymentOrder", b =>
+                {
+                    b.HasOne("CoreUp.Domain.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("CoreUp.Domain.TrainingProposal", b =>
+                {
+                    b.HasOne("CoreUp.Domain.WeeklyCheckIn", null)
+                        .WithMany()
+                        .HasForeignKey("CheckInId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("CoreUp.Domain.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("CoreUp.Domain.WorkoutPlan", null)
+                        .WithMany()
+                        .HasForeignKey("WorkoutPlanId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
             modelBuilder.Entity("CoreUp.Domain.UserExternalLogin", b =>
                 {
                     b.HasOne("CoreUp.Domain.User", null)
@@ -1256,6 +1648,15 @@ namespace CoreUp.Infrastructure.Persistence.Migrations
                         .IsRequired();
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("CoreUp.Domain.WeeklyCheckIn", b =>
+                {
+                    b.HasOne("CoreUp.Domain.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("CoreUp.Domain.WeightRecord", b =>
@@ -1301,6 +1702,11 @@ namespace CoreUp.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("CoreUp.Domain.WorkoutSession", b =>
                 {
+                    b.HasOne("CoreUp.Domain.CoreCalendarDay", null)
+                        .WithMany()
+                        .HasForeignKey("ScheduleDayId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("CoreUp.Domain.User", "User")
                         .WithMany("WorkoutSessions")
                         .HasForeignKey("UserId")

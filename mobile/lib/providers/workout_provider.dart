@@ -84,9 +84,10 @@ class WorkoutProvider extends ChangeNotifier {
     }
   }
 
-  Future<void> loadProgress() async {
-    if (!api.isAuthenticated) return;
+  Future<bool> loadProgress() async {
+    if (!api.isAuthenticated) return false;
     final owner = _owner;
+    error = null;
     loading = true;
     notifyListeners();
     try {
@@ -95,7 +96,7 @@ class WorkoutProvider extends ChangeNotifier {
         api.dio.get('/api/weight-records'),
         api.dio.get('/api/workout-sessions/history'),
       ]);
-      if (owner != _owner) return;
+      if (owner != _owner) return false;
       progress = Map<String, dynamic>.from(r[0].data);
       weights = (r[1].data as List)
           .map((x) => Map<String, dynamic>.from(x))
@@ -104,8 +105,10 @@ class WorkoutProvider extends ChangeNotifier {
       history = (r[2].data as List)
           .map((x) => Map<String, dynamic>.from(x))
           .toList();
+      return true;
     } catch (e) {
       if (owner == _owner) error = _message(e);
+      return false;
     } finally {
       if (owner == _owner) { loading = false; notifyListeners(); }
     }
@@ -219,7 +222,10 @@ class WorkoutProvider extends ChangeNotifier {
           (await api.dio.get('/api/workout-sessions/${active['id']}')).data,
         );
         session = latest['status'] == 'Completed' ? latest : Map<String, dynamic>.from(
-          (await api.dio.post('/api/workout-sessions/${active['id']}/complete')).data,
+          (await api.dio.post(
+            '/api/workout-sessions/${active['id']}/complete',
+            data: {'activeTrainingSeconds': durationSeconds},
+          )).data,
         );
       }
     } catch (e) {
