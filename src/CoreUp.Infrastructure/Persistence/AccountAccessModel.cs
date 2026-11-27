@@ -27,7 +27,7 @@ internal static class AccountAccessModel
             e.ToTable("premium_entitlements", t => {
                 t.HasCheckConstraint("CK_premium_dates", "\"ExpiresAt\" IS NULL OR \"ExpiresAt\" > \"GrantedAt\"");
                 t.HasCheckConstraint("CK_premium_state", "(\"Status\" = 'Active' AND \"RevokedAt\" IS NULL AND \"RevokedByAdminId\" IS NULL) OR (\"Status\" = 'Revoked' AND \"RevokedAt\" IS NOT NULL AND \"RevocationReason\" IS NOT NULL AND length(\"RevocationReason\") > 0)");
-                t.HasCheckConstraint("CK_premium_source", "\"Source\" IN ('AdminDemoGrant', 'SandboxBankTransfer')");
+                t.HasCheckConstraint("CK_premium_source", "\"Source\" IN ('AdminDemoGrant', 'SandboxBankTransfer', 'BankTransfer')");
             });
             e.HasKey(x => x.Id); e.HasIndex(x => x.UserId).IsUnique();
             e.Property(x => x.Status).HasConversion<string>().HasMaxLength(16);

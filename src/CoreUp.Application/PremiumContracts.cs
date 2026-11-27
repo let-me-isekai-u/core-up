@@ -65,6 +65,8 @@ public sealed record CalendarResponse(string TimeZoneId, DateOnly Today, DateOnl
     int ActualCompleted, int ScheduledSessionStreak, IReadOnlyList<CalendarCheckInPoint> CheckIns, string Review);
 public sealed record CalendarCheckInPoint(Guid CheckInId, DateOnly LocalDate, string TimeZoneId,
     DateTime RecordedAtUtc, decimal? WeightKg, decimal? WaistCm);
+public sealed record CoachScheduleResponse(string Status, string TimeZoneId, DateOnly Today,
+    DateOnly? StartsOn, DateOnly? EndsOn, string? PlanName, CalendarDayResponse? Day, bool ExtraWorkoutAllowed);
 public sealed record RescheduleRequest(DateOnly LocalDate);
 
 public static class CoreLocalCalendar

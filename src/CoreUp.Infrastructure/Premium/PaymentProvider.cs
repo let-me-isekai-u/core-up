@@ -10,8 +10,14 @@ namespace CoreUp.Infrastructure.Premium;
 
 public sealed class PremiumPaymentOptions
 {
+    public bool EnableInternalBankTransfer { get; set; }
+    public long BankTransferPriceVnd { get; set; } = 10_000;
+    public int BankTransferEntitlementDays { get; set; } = 30;
+    public int BankTransferOrderMinutes { get; set; } = 15;
+    public string? BankTransferReceivingAccount { get; set; }
+    public string? BankTransferReceivingName { get; set; }
     public bool EnableDevelopmentSandbox { get; set; }
-    public long SandboxPriceVnd { get; set; }
+    public long SandboxPriceVnd { get; set; } = 10_000;
     public string SandboxWebhookKey { get; set; } = "";
     public string? SandboxReceiptDirectory { get; set; }
 }
@@ -28,6 +34,19 @@ public interface IPremiumPaymentProvider
     Task<VerifiedPayment?> GetStatusAsync(PremiumPaymentOrder order, CancellationToken ct);
 }
 
+// Server-only adapter boundary. An implementation must authenticate and validate provenance
+// before setting IsAuthenticated, and must surface conflicting or incomplete candidates.
+public interface IPremiumBankTransferSource
+{
+    // Access to a sheet or document is not proof of authenticated transaction provenance.
+    bool CanVerifyTransactions => false;
+    Task<IReadOnlyList<BankTransferEvidence>> FindTransfersAsync(PremiumPaymentOrder order, CancellationToken ct);
+}
+
+public sealed record BankTransferEvidence(bool IsAuthenticated, bool IsIncoming, string? TransactionId,
+    string? Content, long Amount, string? Currency, string? ReceivingBank, string? ReceivingAccount,
+    DateTimeOffset? PaidAtUtc);
+
 public sealed class LocalSandboxPaymentProvider(IOptions<PremiumPaymentOptions> options, TimeProvider clock)
     : IPremiumPaymentProvider
 {
@@ -38,7 +57,7 @@ public sealed class LocalSandboxPaymentProvider(IOptions<PremiumPaymentOptions> 
     public Task<ProviderCheckout> CreateAsync(PremiumPaymentOrder order, CancellationToken ct)
     {
         EnsureKey();
-        return Task.FromResult(new ProviderCheckout(order.Id.ToString("N"), null));
+        return Task.FromResult(new ProviderCheckout(BankTransferReference.Create(), null));
     }
 
     public VerifiedPayment Authenticate(ReadOnlySpan<byte> body, string? timestamp, string? signature)

@@ -10,6 +10,7 @@ using CoreUp.Api;
 using CoreUp.Infrastructure;
 using CoreUp.Infrastructure.Authentication;
 using CoreUp.Infrastructure.Persistence;
+using CoreUp.Infrastructure.Premium;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi;
@@ -18,7 +19,14 @@ EnvFile.Load();
 
 var seedDemo = args is ["--seed-demo"];
 var resetDemo = args is ["--reset-demo"];
-var builder = WebApplication.CreateBuilder(seedDemo || resetDemo ? [] : args);
+var auditTingo = args.FirstOrDefault() == "--audit-tingo-sheet";
+var confirmSandbox = args.FirstOrDefault() == "--confirm-sandbox-payment";
+var builder = WebApplication.CreateBuilder(seedDemo || resetDemo || auditTingo || confirmSandbox ? [] : args);
+if (auditTingo)
+{
+    Environment.ExitCode = await TingoSheetAuditCommand.RunAsync(builder.Configuration, args[1..]);
+    return;
+}
 builder.Logging.ClearProviders();
 builder.Logging.AddConsole();
 
@@ -117,6 +125,29 @@ if (seedDemo)
 if (resetDemo)
 {
     await DemoAccountReset.RunAsync(app, CancellationToken.None);
+    return;
+}
+if (confirmSandbox)
+{
+    if (args.Length != 2 || !Guid.TryParse(args[1], out var orderId))
+    {
+        Console.Error.WriteLine("Cách dùng: --confirm-sandbox-payment <order-id>.");
+        Environment.ExitCode = 1;
+        return;
+    }
+
+    try
+    {
+        await using var scope = app.Services.CreateAsyncScope();
+        var result = await scope.ServiceProvider.GetRequiredService<PremiumPaymentService>()
+            .ConfirmSandboxAsync(orderId, CancellationToken.None);
+        Console.WriteLine($"Sandbox {result.Status}: {result.Id}");
+    }
+    catch (AppException error)
+    {
+        Console.Error.WriteLine(error.Message);
+        Environment.ExitCode = 1;
+    }
     return;
 }
 app.UseMiddleware<ApiExceptionMiddleware>();

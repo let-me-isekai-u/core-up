@@ -175,6 +175,25 @@ class CalendarDay {
   final int actualCompletedSessions;
 }
 
+class CoachSchedule {
+  CoachSchedule.fromJson(Map<String, dynamic> j)
+    : status = j['status'].toString(),
+      timeZoneId = j['timeZoneId'].toString(),
+      today = _date(j['today'])!,
+      startsOn = _date(j['startsOn']),
+      endsOn = _date(j['endsOn']),
+      planName = j['planName']?.toString(),
+      day = j['day'] is Map ? CalendarDay.fromJson(_map(j['day'])) : null,
+      extraWorkoutAllowed = j['extraWorkoutAllowed'] == true;
+
+  final String status, timeZoneId;
+  final DateTime today;
+  final DateTime? startsOn, endsOn;
+  final String? planName;
+  final CalendarDay? day;
+  final bool extraWorkoutAllowed;
+}
+
 class CalendarCheckInPoint {
   CalendarCheckInPoint.fromJson(Map<String, dynamic> j)
     : localDate = _date(j['localDate'])!,
@@ -321,3 +340,48 @@ String missingInputLabel(String code) =>
           'Check-in phục hồi trong 14 ngày (có trả lời mức hồi phục và đau/hạn chế)',
     }[code] ??
     code;
+
+class PremiumPaymentOffer {
+  PremiumPaymentOffer.fromJson(Map<String, dynamic> j)
+    : available = j['available'] == true,
+      mode = j['mode']?.toString(),
+      amount = _int(j['amount']),
+      days = _int(j['entitlementDays']),
+      order = j['openOrder'] is Map
+          ? PremiumPaymentOrder.fromJson(_map(j['openOrder']))
+          : null;
+
+  final bool available;
+  final String? mode;
+  final int? amount, days;
+  final PremiumPaymentOrder? order;
+}
+
+class PremiumPaymentOrder {
+  PremiumPaymentOrder.fromJson(Map<String, dynamic> j)
+    : id = j['id'] as String,
+      status = j['status'] as String,
+      amount = _int(j['amount'])!,
+      expiresAt = _date(j['expiresAtUtc'])!,
+      reference = j['transferReference']?.toString(),
+      sandboxQrPath = j['sandboxQrPath']?.toString(),
+      transfer = j['transfer'] is Map
+          ? PremiumTransferInstructions.fromJson(_map(j['transfer']))
+          : null;
+
+  final String id, status;
+  final int amount;
+  final DateTime expiresAt;
+  final String? reference, sandboxQrPath;
+  final PremiumTransferInstructions? transfer;
+}
+
+class PremiumTransferInstructions {
+  PremiumTransferInstructions.fromJson(Map<String, dynamic> j)
+    : bank = j['bank'] as String,
+      account = j['account'] as String,
+      accountName = j['accountName'] as String,
+      qrPath = j['qrPath'] as String;
+
+  final String bank, account, accountName, qrPath;
+}

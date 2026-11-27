@@ -15,6 +15,10 @@ class PremiumProvider extends ChangeNotifier {
   String? _owner;
   int _calendarRequest = 0, _checkInsRequest = 0, _reminderRequest = 0;
 
+  Future<bool>? _coachRequest;
+  CoachSchedule? coachSchedule;
+  String? coachError;
+
   String? get _requestOwner =>
       api.isAuthenticated && api.sessionOwner == _owner ? _owner : null;
   bool _owns(String owner) => _requestOwner == owner;
@@ -42,6 +46,10 @@ class PremiumProvider extends ChangeNotifier {
     checkInsLoaded = false;
     reminder = null;
     calendar = null;
+    _coachRequest = null;
+    coachSchedule = null;
+    coachError = null;
+    resumableStatus = null;
     proposal = null;
     nutrition = null;
     calendarError = checkInError = reminderError = error = null;
@@ -233,6 +241,50 @@ class PremiumProvider extends ChangeNotifier {
     }
   }
 
+  Future<bool> loadCoachSchedule({bool refreshAfterChange = false}) async {
+    final owner = _requestOwner;
+    if (owner == null) return false;
+    final pending = _coachRequest;
+    if (pending != null) {
+      final loaded = await pending;
+      if (!refreshAfterChange) return loaded;
+      if (!_owns(owner)) return false;
+    }
+    final request = _fetchCoachSchedule(owner);
+    _coachRequest = request;
+    try {
+      return await request;
+    } finally {
+      if (identical(_coachRequest, request)) _coachRequest = null;
+    }
+  }
+
+  Future<bool> _fetchCoachSchedule(String owner) async {
+    try {
+      final zone = await deviceTimeZoneId();
+      if (!_owns(owner)) return false;
+      final response = await api.dio.get(
+        '/api/premium/calendar/coach-today',
+        options: _asOwner(owner),
+        queryParameters: {'timeZoneId': zone},
+      );
+      if (!_owns(owner)) return false;
+      coachSchedule = CoachSchedule.fromJson(
+        Map<String, dynamic>.from(response.data),
+      );
+      coachError = null;
+      return true;
+    } catch (e) {
+      if (_owns(owner)) {
+        coachSchedule = null;
+        coachError = message(e);
+      }
+      return false;
+    } finally {
+      if (_owns(owner)) notifyListeners();
+    }
+  }
+
   Future<bool> loadCalendar({CalendarPeriod? period, DateTime? date}) async {
     final owner = _requestOwner;
     if (owner == null) return false;
@@ -293,6 +345,7 @@ class PremiumProvider extends ChangeNotifier {
       );
       if (!_owns(owner)) return false;
       await loadCalendar();
+      await loadCoachSchedule(refreshAfterChange: true);
       return _owns(owner);
     } catch (e) {
       if (_owns(owner)) error = message(e);
@@ -365,7 +418,10 @@ class PremiumProvider extends ChangeNotifier {
         Map<String, dynamic>.from(r.data),
       );
       proposal = result;
-      if (decision == 'Accept') await loadCalendar(date: DateTime.now());
+      if (result.state == 'Accepted') {
+        await loadCoachSchedule(refreshAfterChange: true);
+        await loadCalendar(date: coachSchedule?.startsOn ?? DateTime.now());
+      }
       return _owns(owner) ? result : null;
     } catch (e) {
       if (_owns(owner)) error = message(e);

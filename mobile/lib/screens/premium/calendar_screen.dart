@@ -3,7 +3,8 @@ part of '../core_up_screens.dart';
 /// GET /api/premium/calendar (Day/Week/Month in the device IANA zone) and
 /// POST /calendar/days/{id}/reschedule. Counts and streak come from backend.
 class PremiumCalendarScreen extends StatefulWidget {
-  const PremiumCalendarScreen({super.key});
+  const PremiumCalendarScreen({super.key, this.initialDate});
+  final DateTime? initialDate;
   @override
   State<PremiumCalendarScreen> createState() => _PremiumCalendarScreenState();
 }
@@ -21,7 +22,10 @@ class _PremiumCalendarScreenState extends State<PremiumCalendarScreen>
       if (!mounted) return;
       final premium = context.read<PremiumProvider>();
       premium.clearError();
-      premium.loadCalendar(period: CalendarPeriod.month, date: _lastToday);
+      premium.loadCalendar(
+        period: CalendarPeriod.month,
+        date: widget.initialDate ?? _lastToday,
+      );
     });
   }
 

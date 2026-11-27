@@ -52,6 +52,10 @@ public sealed class PremiumPlanningController(WeeklyCheckInService checkIns, Tra
         [FromQuery] DateOnly? date, CancellationToken ct) =>
         Ok(await calendar.GetAsync(CurrentUserId, timeZoneId, period, date, ct));
 
+    [HttpGet("calendar/coach-today")]
+    public async Task<ActionResult<CoachScheduleResponse>> CoachToday([FromQuery] string? timeZoneId, CancellationToken ct) =>
+        Ok(await calendar.GetCoachTodayAsync(CurrentUserId, timeZoneId, ct));
+
     [HttpPost("calendar/days/{id:guid}/reschedule")]
     public async Task<IActionResult> Reschedule(Guid id, RescheduleRequest request, CancellationToken ct)
     {

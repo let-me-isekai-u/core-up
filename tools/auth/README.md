@@ -1,9 +1,7 @@
 # Google Sign-In — iOS / Android configuration
 
-Source: IMPLEMENTED — NOT YET VERIFIED. Dependency resolution completed with
-`google_sign_in 7.2.0` (Android 7.2.11, iOS 6.3.8), compatible with this repository's
-Flutter 3.41.5 / Dart 3.11.3. Backend uses `Google.Apis.Auth 1.77.0`.
-No Google account authentication was performed. No OAuth IDs were invented.
+Core-Up uses `google_sign_in` 7.x and `Google.Apis.Auth` for Google ID-token
+authentication. The interactive sign-in is an owner acceptance step.
 
 ## Google Cloud
 
@@ -31,13 +29,10 @@ python3 tools/auth/configure_google_ios.py \
   --web-client-id "$GOOGLE_SERVER_CLIENT_ID"
 ```
 
-This script merges GIDClientID, GIDServerClientID and the reversed iOS client ID
-into CFBundleURLTypes, preserving other URL schemes. It was not run because real
-IDs are missing. Review its diff before committing configuration. Do not paste a
-sample ID into the app. Initialize Flutter with matching compile-time defines:
-`GOOGLE_IOS_CLIENT_ID`, `GOOGLE_SERVER_CLIENT_ID`, and
-`GOOGLE_IOS_URL_SCHEME_CONFIGURED=true` only after configuring the real scheme.
-Without these, the app reports a configuration error before calling native auth.
+The current iOS configuration supplies `GIDClientID`, `GIDServerClientID`
+and the reversed iOS client ID in `CFBundleURLTypes`. The app reads these
+through the SDK, so its local Simulator launch does not need OAuth defines.
+Use the script above only when switching to a different client configuration.
 
 ## Android
 
@@ -76,27 +71,54 @@ Profile → Liên kết Google: current Core-Up password + verified Core-Up emai
 verified Google ID token with the same email are required by
 `POST /api/auth/google/link`. Unique constraints and TokenVersion concurrency guard
 linking races. Successful linking invalidates sessions; sign in again. No unlink
-endpoint exists, so it cannot strand an account without credentials. Google-only
-accounts can use the existing email reset flow to set their own password.
+endpoint exists. Google-only accounts continue to use Google. Email reset applies
+to accounts with an existing Core-Up password.
 
 Flutter initializes the v7 singleton once per successful initialization, observes
-authentication events, uses user-initiated authenticate and reads ID token. Only
-the resulting Core-Up JWT is saved in secure storage. Google cancellation returns
+authentication events, uses user-initiated authenticate and reads ID token. The Core-Up access and refresh tokens are saved in secure storage. The backend
+rotates refresh tokens once per use, stores only their hashes, and uses the
+existing TokenVersion check when a password reset or change revokes sessions. Google cancellation returns
 to auth without creating a session; SDK/network/config/token/conflict errors allow
 retry. Existing Guest, password registration/login, recovery and questionnaire
 routes are retained. A backend failure never becomes fake Google success.
 
 ## Schema and manual checks
 
-Requires `20261024120000_AdminPremiumGoogleAccess` after existing migrations;
-see [admin setup](../admin/README.md). Migration is hand-authored and unverified,
-not applied. Confirm model drift and upgrade SQL on a disposable DB copy first.
+Apply the Core-Up migrations before running the updated backend. The
+`RefreshSessions` migration adds a table for refresh-token hashes and expiry.
+Use the normal local EF workflow from the repository root.
 
-Manual checks: cancellation, SDK configuration failure, wrong audience/signature/
-issuer/expiry, new Gmail and third-party email, repeat subject, email collision,
-explicit link and concurrent password reset/link, account switch/logout/restore,
-Google-only password rejection/recovery, and unchanged Free history/entitlement.
-No automated tests were added or run. Native Google auth is NOT YET VERIFIED.
+```sh
+ASPNETCORE_ENVIRONMENT=Development dotnet ef database update \
+  --project src/CoreUp.Infrastructure --startup-project src/CoreUp.Api
+dotnet run --project src/CoreUp.Api --launch-profile http
+```
+
+Start the iOS Simulator and run Flutter from `mobile`. Verify the Google
+account picker, sign-in, logout and repeat sign-in, including a matched tier.
+
+## Gmail SMTP for local Development
+
+From your own Terminal at the repository root:
+
+```sh
+python3 tools/auth/configure_gmail_smtp.py
+```
+
+Enter the sending Gmail address and its App Password into the hidden prompts.
+The script writes Development User Secrets outside the repository and enables
+registration OTP. Gmail uses port 587 with STARTTLS. Restart the Development
+API after changing the settings. Remove any stale process-level `Smtp__*` or
+`Auth__RequireRegistrationOtp` overrides before running with these secrets.
+For a separate Mailpit process, set `Smtp__Host=localhost`, `Smtp__Port=1025`,
+`Smtp__EnableSsl=false`, `Smtp__From=noreply@coreup.local` and blank SMTP
+credentials in the process environment, or run Development without Gmail
+User Secrets configured for that process.
+
+To verify delivery, register or request a password reset for an eligible test
+account and check the recipient inbox. API acceptance queues the email and
+does not imply delivery. With SMTP diagnostic level Debug, the sender logs only
+whether the server accepted a message, without the OTP, address or credentials.
 
 Official references consulted 24/10/2026:
 - https://pub.dev/packages/google_sign_in

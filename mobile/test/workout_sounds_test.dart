@@ -26,7 +26,7 @@ void main() {
     WorkoutSounds.playWorkoutStart('session-1');
     WorkoutSounds.playWorkoutStart(null);
     await Future<void>.delayed(Duration.zero);
-    expect(played, ['assets/sounds/workout_start.mp3']);
+    expect(played, ['assets/workout_start_tone.wav']);
     WorkoutSounds.playWorkoutStart('session-2');
     await Future<void>.delayed(Duration.zero);
     expect(played, hasLength(2));
@@ -35,7 +35,7 @@ void main() {
   test('set cue and disabled setting', () async {
     playSetCompletedCue();
     await Future<void>.delayed(Duration.zero);
-    expect(played, ['assets/sounds/set_completed.mp3']);
+    expect(played, ['assets/workout_set_tone.wav']);
     final settings = WorkoutSoundSettings();
     await settings.setEnabled(false);
     playSetCompletedCue();

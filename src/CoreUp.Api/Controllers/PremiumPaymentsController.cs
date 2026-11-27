@@ -9,6 +9,10 @@ namespace CoreUp.Api.Controllers;
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class PremiumPaymentsController(PremiumPaymentService payments) : ApiControllerBase
 {
+    [HttpGet("offer")]
+    public async Task<ActionResult<PaymentOfferResponse>> Offer(CancellationToken ct) =>
+        Ok(await payments.GetOfferAsync(CurrentUserId, ct));
+
     [HttpPost("orders")]
     public async Task<ActionResult<PaymentOrderResponse>> Create(CancellationToken ct) =>
         StatusCode(201, await payments.CreateAsync(CurrentUserId, ct));
@@ -16,6 +20,10 @@ public sealed class PremiumPaymentsController(PremiumPaymentService payments) : 
     [HttpGet("orders/{id:guid}")]
     public async Task<ActionResult<PaymentOrderResponse>> Get(Guid id, CancellationToken ct) =>
         Ok(await payments.GetAsync(CurrentUserId, id, ct));
+
+    [HttpGet("orders/{id:guid}/qr")]
+    public async Task<IActionResult> Qr(Guid id, CancellationToken ct) =>
+        File(await payments.GetQrAsync(CurrentUserId, id, ct), "image/png");
 
     [HttpPost("orders/{id:guid}/cancel")]
     public async Task<ActionResult<PaymentOrderResponse>> Cancel(Guid id, CancellationToken ct) =>

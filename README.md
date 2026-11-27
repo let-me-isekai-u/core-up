@@ -45,7 +45,7 @@ SELECT "Id", "Email", "Username" FROM users ORDER BY "Id";
 ```
 
 Không đưa kết quả query chứa email vào log công khai. Auth có giới hạn 30 request/phút/IP
-(chung register/login); khi nhận 429 hãy đợi trước khi thử lại. Phase 2 có OTP email và quên/đổi mật khẩu; Google và xóa tài khoản ở phase sau.
+(chung register/login); khi nhận 429 hãy đợi trước khi thử lại. API cũng có OTP email, quên/đổi mật khẩu, Google Sign-In, refresh token và xóa mềm tài khoản. [Thiết lập xác thực](tools/auth/README.md).
 
 Ngoài Development, cấu hình `Jwt__Key`
 riêng tối thiểu 32 byte; không dùng khóa mẫu hoặc commit `.env`.
@@ -111,6 +111,28 @@ flutter run --dart-define=API_BASE_URL=http://127.0.0.1:5027
 
 iOS Simulator dùng `127.0.0.1`; Android Emulator dùng `10.0.2.2`.
 Thiết bị thật cần địa chỉ server và cấu hình HTTP/HTTPS phù hợp.
+
+## Premium và thanh toán thử nghiệm
+
+- Checkout sandbox mặc định tắt. Chỉ bật trong Development với PostgreSQL
+  loopback và database riêng tên bắt đầu bằng `coreup_test_`. Dùng các biến
+  `Payment__EnableDevelopmentSandbox` và `Payment__SandboxWebhookKey` (tối thiểu
+  32 byte). Cấu hình giá mặc định 10.000 VNĐ, hạn đơn 15 phút và Premium 30 ngày.
+- Đăng nhập tài khoản Free trên database sandbox, tạo đơn, rồi sao chép **ID đơn
+  sandbox**. Chạy lệnh dưới đây từ cùng môi trường cấu hình database và khóa.
+  Sau khi backend xác nhận, app tải lại quyền Premium.
+
+```bash
+dotnet run --project src/CoreUp.Api --no-launch-profile -- --confirm-sandbox-payment '<order-id>'
+```
+
+QR sandbox chỉ dùng để trình diễn. Checkout TPBank cần adapter đã xác minh nguồn
+giao dịch mới có thể mở. Lệnh `--audit-tingo-sheet` đọc qua OAuth bằng credential
+local. Mã CUP tìm được trong Sheet chỉ là ứng viên đối soát.
+
+Bản public dùng hai âm báo PCM tạo riêng cho Core-Up và hình dự phòng có sẵn
+trong giao diện. Các file meme/giọng nói tùy chọn ở máy phát triển không cần cho
+build.
 
 ## Kiểm tra
 

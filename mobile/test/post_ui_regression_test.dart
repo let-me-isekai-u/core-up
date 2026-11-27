@@ -55,6 +55,29 @@ Map<String, Object> _calendar(String from) => {
   'through': '2026-11-29',
 };
 
+Map<String, Object?> _coach(String status, {bool allowExtra = false}) => {
+  'status': status,
+  'today': '2026-11-27',
+  'timeZoneId': 'Asia/Ho_Chi_Minh',
+  'startsOn': status == 'StartsLater' ? '2026-11-28' : '2026-11-23',
+  'planName': 'Premium Core Plan',
+  'extraWorkoutAllowed': allowExtra,
+  if ([
+    'Workout',
+    'Rest',
+    'Recovery',
+    'Completed',
+    'Rescheduled',
+  ].contains(status))
+    'day': {
+      'status': status,
+      'localDate': '2026-11-27',
+      'scheduleDayId': 'day',
+      'workoutPlanId': 'scheduled-plan',
+      if (status == 'Rescheduled') 'rescheduledTo': '2026-11-30',
+    },
+};
+
 AuthProvider _signedIn() => AuthProvider(LocalStorageService())
   ..token = 'first-session'
   ..status = AuthStatus.authenticated;
@@ -70,7 +93,9 @@ Widget _startupApp(
     ChangeNotifierProvider.value(value: entitlement),
     ChangeNotifierProvider(create: (_) => ThemeProvider(auth.localStorage)),
     ChangeNotifierProvider(create: (_) => ProfileProvider(auth)),
-    ChangeNotifierProvider(create: (_) => ReadinessProvider(auth)),
+    ChangeNotifierProvider(
+      create: (_) => ReadinessProvider(auth)..syncAccount(),
+    ),
     ChangeNotifierProvider(create: (_) => PremiumProvider(auth)..syncAccount()),
     ChangeNotifierProvider(create: (_) => WorkoutProvider(auth)),
   ],
@@ -97,6 +122,8 @@ ResponseBody _startupResponse(RequestOptions request, {bool premium = false}) =>
       '/api/workout-sessions/history' ||
       '/api/premium/check-ins' => _json([]),
       '/api/premium/calendar' => _json(_calendar('2026-11-23')),
+      '/api/premium/calendar/coach-today' => _json(_coach('Unplanned')),
+      '/api/premium/payments/offer' => _json({'available': false}),
       '/api/premium/check-ins/reminder' => _json({'enabled': false}),
       final path => throw StateError('Unexpected endpoint: $path'),
     };
@@ -507,7 +534,7 @@ void main() {
   );
 
   testWidgets(
-    'Free sees honest trial information and Premium activation dismisses it',
+    'Free sees an unavailable checkout and Premium activation dismisses it',
     (tester) async {
       final auth = _signedIn();
       final entitlement = EntitlementProvider(auth);
@@ -531,7 +558,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(upgrade);
       await tester.pumpAndSettle();
-      expect(find.text('Dùng thử Premium miễn phí 1 tháng'), findsOneWidget);
+      expect(find.text('Nâng cấp Core-Up Premium'), findsOneWidget);
       expect(find.textContaining('hiện chưa mở'), findsOneWidget);
       expect(
         find.textContaining(RegExp('demo', caseSensitive: false)),
@@ -571,6 +598,249 @@ void main() {
       expect(adapter.requests.any((r) => r.method != 'GET'), isFalse);
     },
   );
+
+  testWidgets(
+    'Accepted schedule starts tomorrow and is never shown as a new proposal',
+    (tester) async {
+      final auth = _signedIn();
+      final entitlement = EntitlementProvider(auth);
+      final adapter = _Adapter((request) {
+        return switch (request.path) {
+          '/api/premium/calendar/coach-today' => _json(_coach('StartsLater')),
+          '/api/profile/readiness' => _json({
+            'tier': 'Premium',
+            'assessment': {'status': 'Ready'},
+            'training': {'status': 'Ready'},
+            'trainingPlanReady': true,
+            'standardWorkoutAvailable': true,
+          }),
+          _ => _startupResponse(request, premium: true),
+        };
+      });
+      auth.dio.httpClientAdapter = adapter;
+      entitlement.syncAccount();
+      await tester.pumpWidget(
+        _startupApp(
+          auth,
+          entitlement,
+          const Scaffold(body: StartWorkoutHero()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('BẮT ĐẦU TẬP'));
+      await tester.pumpAndSettle();
+      expect(find.text('Lịch của bạn đã được xác nhận'), findsOneWidget);
+      expect(
+        find.textContaining('Kế hoạch bắt đầu vào T7, 28/11'),
+        findsOneWidget,
+      );
+      expect(find.text('Xem đề xuất lịch'), findsNothing);
+      expect(
+        adapter.requests.every((request) => request.method == 'GET'),
+        isTrue,
+      );
+    },
+  );
+
+  testWidgets(
+    'Home reloads current coach status, opens the scheduled preview, and handles recovery safely',
+    (tester) async {
+      final auth = _signedIn();
+      final entitlement = EntitlementProvider(auth);
+      var status = 'Rest';
+      var fail = false;
+      final adapter = _Adapter((request) {
+        return switch (request.path) {
+          '/api/premium/calendar/coach-today' =>
+            fail
+                ? _json({'detail': 'Không tải được lịch'}, 503)
+                : _json(_coach(status)),
+          '/api/profile/readiness' => _json({
+            'tier': 'Premium',
+            'assessment': {'status': 'Ready'},
+            'training': {'status': 'Ready'},
+            'trainingPlanReady': true,
+            'standardWorkoutAvailable': true,
+          }),
+          '/api/workout-plans/scheduled-plan' => _json({
+            'name': 'Kế hoạch từ backend',
+            'exercises': [],
+          }),
+          _ => _startupResponse(request, premium: true),
+        };
+      });
+      auth.dio.httpClientAdapter = adapter;
+      entitlement.syncAccount();
+      await tester.pumpWidget(
+        _startupApp(
+          auth,
+          entitlement,
+          const Scaffold(body: StartWorkoutHero()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final start = find.text('BẮT ĐẦU TẬP');
+      await tester.tap(start);
+      await tester.pumpAndSettle();
+      expect(find.text('Hôm nay là ngày nghỉ'), findsWidgets);
+      expect(find.text('Cân nhắc tập thêm'), findsNothing);
+      await tester.tap(find.text('Để sau'));
+      await tester.pumpAndSettle();
+      status = 'Rescheduled';
+      await tester.tap(start);
+      await tester.pumpAndSettle();
+      expect(find.text('Buổi hôm nay đã được dời'), findsWidgets);
+      await tester.tap(find.text('Để sau'));
+      await tester.pumpAndSettle();
+      status = 'Recovery';
+      await tester.tap(start);
+      await tester.pumpAndSettle();
+      expect(find.text('Hôm nay là ngày phục hồi'), findsWidgets);
+      await tester.tap(find.text('Để sau'));
+      await tester.pumpAndSettle();
+      fail = true;
+      await tester.tap(start);
+      await tester.pumpAndSettle();
+      expect(find.text('Không tải được lịch'), findsOneWidget);
+      expect(find.text('Xem đề xuất lịch'), findsNothing);
+      fail = false;
+      status = 'Workout';
+      await tester.tap(start);
+      await tester.pumpAndSettle();
+      final preview = tester.widget<WorkoutPreviewScreen>(
+        find.byType(WorkoutPreviewScreen),
+      );
+      expect(preview.day?.scheduleDayId, 'day');
+      expect(preview.day?.workoutPlanId, 'scheduled-plan');
+      expect(
+        adapter.requests.every((request) => request.method == 'GET'),
+        isTrue,
+      );
+    },
+  );
+
+  testWidgets(
+    'Premium checkout stays pending until reconcile then refreshes the entitlement',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(800, 1000));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final auth = _signedIn();
+      final entitlement = EntitlementProvider(auth);
+      var premium = false;
+      var payment = 'Pending';
+      Map<String, Object> order() => {
+        'id': 'fixture-order',
+        'status': payment,
+        'amount': 1000,
+        'expiresAtUtc': DateTime.now()
+            .add(const Duration(minutes: 10))
+            .toUtc()
+            .toIso8601String(),
+        'transferReference': 'FIXTURE',
+        if (payment == 'Pending')
+          'sandboxQrPath': '/api/premium/payments/orders/fixture-order/qr',
+      };
+      final adapter = _Adapter((request) {
+        return switch (request.path) {
+          '/api/premium/payments/offer' => _json({
+            'available': true,
+            'mode': 'LocalSandbox',
+            'amount': 1000,
+            'entitlementDays': 30,
+          }),
+          '/api/premium/payments/orders' => _json(order(), 201),
+          '/api/premium/payments/orders/fixture-order/qr' =>
+            ResponseBody.fromBytes(
+              base64Decode(
+                'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+iFTsAAAAASUVORK5CYII=',
+              ),
+              200,
+              headers: {
+                Headers.contentTypeHeader: ['image/png'],
+              },
+            ),
+          '/api/premium/payments/orders/fixture-order/reconcile' => _json(
+            order(),
+          ),
+          _ => _startupResponse(request, premium: premium),
+        };
+      });
+      auth.dio.httpClientAdapter = adapter;
+      entitlement.syncAccount();
+      await tester.pumpWidget(
+        _startupApp(auth, entitlement, const PremiumPaywallScreen()),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Tạo đơn thanh toán'));
+      await tester.pumpAndSettle();
+      expect(find.text('Đang chờ thanh toán'), findsOneWidget);
+      expect(
+        find.text('Môi trường kiểm thử. Không chuyển tiền thật.'),
+        findsOneWidget,
+      );
+      expect(
+        adapter.requests.any(
+          (request) => request.path.endsWith('/fixture-order/qr'),
+        ),
+        isTrue,
+      );
+      expect(find.text('ID đơn sandbox'), findsOneWidget);
+      expect(find.text('Đã xác nhận sandbox'), findsNothing);
+      expect(entitlement.hasPremium, isFalse);
+      payment = 'Paid';
+      premium = true;
+      await tester.tap(find.text('Kiểm tra trạng thái'));
+      await tester.pumpAndSettle();
+      expect(find.text('Đã xác nhận sandbox'), findsOneWidget);
+      expect(entitlement.hasPremium, isTrue);
+      expect(find.text('Vào Premium'), findsOneWidget);
+      expect(
+        adapter.requests.any((r) => r.path == '/api/profile/readiness'),
+        isTrue,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('An expired bank order can enter review without showing Paid', (
+    tester,
+  ) async {
+    final auth = _signedIn();
+    final entitlement = EntitlementProvider(auth);
+    Map<String, Object> order(String status) => {
+      'id': 'bank-fixture',
+      'status': status,
+      'amount': 10000,
+      'expiresAtUtc': '2026-01-01T00:00:00Z',
+      'transferReference': 'CUP12345678901234567890',
+    };
+    auth.dio.httpClientAdapter = _Adapter(
+      (request) => switch (request.path) {
+        '/api/premium/payments/offer' => _json({
+          'available': false,
+          'mode': 'Unavailable',
+          'openOrder': order('Expired'),
+        }),
+        '/api/premium/payments/orders/bank-fixture/reconcile' => _json(
+          order('NeedsReview'),
+        ),
+        _ => _startupResponse(request),
+      },
+    );
+    entitlement.syncAccount();
+    await tester.pumpWidget(
+      _startupApp(auth, entitlement, const PremiumPaywallScreen()),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Đơn đã hết hạn'), findsOneWidget);
+    await tester.tap(find.text('Kiểm tra trạng thái'));
+    await tester.pumpAndSettle();
+    expect(find.text('Giao dịch cần đối soát'), findsOneWidget);
+    expect(find.text('Đã xác nhận thanh toán'), findsNothing);
+    expect(find.text('Vào Premium'), findsNothing);
+    expect(entitlement.hasPremium, isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets(
     'onboarding and Guest summary fit a small screen with large text',

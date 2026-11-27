@@ -9,19 +9,19 @@ enum WorkoutCue { start, setCompleted }
 /// Local workout cues played through a small native channel ("coreup/sound"):
 /// AVAudioPlayer (iOS, .ambient → obeys the Ring/Silent switch and volume)
 /// and MediaPlayer (Android, skipped unless the ringer is normal). No new
-/// package and no network; the MP3s are bundled Flutter assets.
+/// package and no network; the original PCM tones are bundled Flutter assets.
 abstract final class WorkoutSounds {
   static const _channel = MethodChannel('coreup/sound');
   static const assets = {
-    WorkoutCue.start: 'assets/sounds/workout_start.mp3',
-    WorkoutCue.setCompleted: 'assets/sounds/set_completed.mp3',
+    WorkoutCue.start: 'assets/workout_start_tone.wav',
+    WorkoutCue.setCompleted: 'assets/workout_set_tone.wav',
   };
 
   /// Mirrors [WorkoutSoundSettings]; read synchronously by the cues.
   static bool enabled = true;
 
   /// Session ids that already played the start cue. Survives retries,
-  /// rebuilds and hot reload, so "Okay, let's go!" plays once per session.
+  /// rebuilds and hot reload, so the start tone plays once per session.
   static final Set<String> _startedSessions = {};
 
   static Future<void> _invoke(String asset) async {

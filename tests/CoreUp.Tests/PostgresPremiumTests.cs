@@ -40,6 +40,8 @@ public sealed partial class PostgresCoreCatalogTests
         await db.Database.MigrateAsync();
         const string calendar = "/api/premium/calendar?period=Week&timeZoneId=" + Zone;
         const string proposals = "/api/premium/training/proposals";
+        const string coach = "/api/premium/calendar/coach-today?timeZoneId=America/Los_Angeles";
+        async Task<JsonElement> Coach() => await Json(await client.GetAsync(coach));
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync(calendar)).StatusCode);
         var user = await SignInFixture(client, scope.ServiceProvider, db);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(calendar)).StatusCode);
@@ -71,17 +73,25 @@ public sealed partial class PostgresCoreCatalogTests
         Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync(checkIns, checkIn)).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync(checkIns, checkIn)).StatusCode);
         var proposal = await Json(await client.PostAsJsonAsync(proposals, input));
-        var stale = await Json(await client.PostAsJsonAsync(proposals, input));
         var id = proposal.GetProperty("id").GetGuid();
         var decide = $"{proposals}/{id}/decision";
         Assert.Equal("Pending", proposal.GetProperty("state").GetString());
+        Assert.Equal("ProposalPending", (await Coach()).GetProperty("status").GetString());
         Assert.All(proposal.GetProperty("preview").GetProperty("exercises").EnumerateArray(), x =>
             Assert.NotEqual("hollow-body-hold", x.GetProperty("slug").GetString()));
         Assert.Equal(0, (await Json(await client.GetAsync(calendar))).GetProperty("planned").GetInt32());
         Assert.Equal("Deferred", (await Json(await client.PostAsJsonAsync(decide, new { decision = "Defer" }))).GetProperty("state").GetString());
+        Assert.Equal("ProposalDeferred", (await Coach()).GetProperty("status").GetString());
+        var stale = await Json(await client.PostAsJsonAsync(proposals, input));
         var accepted = await Json(await client.PostAsJsonAsync(decide, new { decision = "Accept" }));
         Assert.Equal("Accepted", accepted.GetProperty("state").GetString());
         var plan = accepted.GetProperty("workoutPlanId").GetGuid();
+        var acceptedCoach = await Coach();
+        Assert.Equal("StartsLater", acceptedCoach.GetProperty("status").GetString());
+        Assert.Equal("2026-11-30", acceptedCoach.GetProperty("today").GetString());
+        Assert.Equal("2026-12-01", acceptedCoach.GetProperty("startsOn").GetString());
+        Assert.Equal(Zone, acceptedCoach.GetProperty("timeZoneId").GetString());
+        Assert.Equal(JsonValueKind.Null, acceptedCoach.GetProperty("day").ValueKind);
         Assert.Equal(plan, (await Json(await client.PostAsJsonAsync(decide, new { decision = "Accept" }))).GetProperty("workoutPlanId").GetGuid());
         Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync($"{proposals}/{stale.GetProperty("id").GetGuid()}/decision",
             new { decision = "Accept" })).StatusCode);
@@ -108,6 +118,10 @@ public sealed partial class PostgresCoreCatalogTests
             new { workoutPlanId = plan, scheduleDayId = actualDayId })).StatusCode);
         var dayOffset = DateOnly.Parse(toDate!, CultureInfo.InvariantCulture).DayNumber - new DateOnly(2026, 11, 30).DayNumber;
         clock.Advance(TimeSpan.FromDays(dayOffset));
+        var coachWorkout = await Coach();
+        Assert.Equal("Workout", coachWorkout.GetProperty("status").GetString());
+        Assert.Equal(actualDayId, coachWorkout.GetProperty("day").GetProperty("scheduleDayId").GetGuid());
+        Assert.Equal(plan, coachWorkout.GetProperty("day").GetProperty("workoutPlanId").GetGuid());
         var session = await Json(await client.PostAsJsonAsync("/api/workout-sessions/start",
             new { workoutPlanId = plan, scheduleDayId = actualDayId }));
         var sessionId = session.GetProperty("id").GetGuid();
@@ -124,6 +138,9 @@ public sealed partial class PostgresCoreCatalogTests
         }
         clock.Advance(TimeSpan.FromMinutes(15));
         Assert.Equal(HttpStatusCode.OK, (await client.PostAsync($"/api/workout-sessions/{sessionId}/complete", null)).StatusCode);
+        var coachCompleted = await Coach();
+        Assert.Equal("Completed", coachCompleted.GetProperty("status").GetString());
+        Assert.Equal(1, coachCompleted.GetProperty("day").GetProperty("actualCompletedSessions").GetInt32());
         clock.Advance(TimeSpan.FromDays(2)); // A recovery day must preserve the scheduled streak.
         Assert.Equal(1, (await Json(await client.GetAsync(calendar))).GetProperty("scheduledSessionStreak").GetInt32());
         Assert.True(CoreLocalCalendar.ViolatesRollingRest(Enumerable.Range(0, 7).Select(x => new DateOnly(2026, 12, 27).AddDays(x))));
@@ -176,7 +193,6 @@ public sealed partial class PostgresCoreCatalogTests
             services.Configure<PremiumPaymentOptions>(x =>
             {
                 x.EnableDevelopmentSandbox = true;
-                x.SandboxPriceVnd = 99000;
                 x.SandboxWebhookKey = SandboxKey;
             })));
         using var client = factory.CreateClient();
@@ -193,7 +209,15 @@ public sealed partial class PostgresCoreCatalogTests
         Assert.Equal("Pending", order.GetProperty("status").GetString());
         Assert.Equal(HttpStatusCode.NotFound, (await other.GetAsync($"{orders}/{id}")).StatusCode);
         Assert.False((await Json(await client.GetAsync("/api/account/entitlement"))).GetProperty("hasPremium").GetBoolean());
-        var payment = new VerifiedPayment(id, id.ToString("N"), Guid.NewGuid().ToString("N"), "Paid", 99000, "VND", DateTimeOffset.UtcNow);
+        var reference = order.GetProperty("transferReference").GetString()!;
+        Assert.Matches("^CUP[A-F0-9]{20}$", reference);
+        Assert.Equal(10_000, order.GetProperty("amount").GetInt64());
+        Assert.Equal(JsonValueKind.Null, order.GetProperty("transfer").ValueKind);
+        var qrPath = order.GetProperty("sandboxQrPath").GetString();
+        var png = await client.GetByteArrayAsync(qrPath);
+        Assert.Equal(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }, png[..8]);
+        Assert.Equal(HttpStatusCode.NotFound, (await other.GetAsync(qrPath)).StatusCode);
+        var payment = new VerifiedPayment(id, reference, Guid.NewGuid().ToString("N"), "Paid", 10_000, "VND", DateTimeOffset.UtcNow);
         Assert.Equal(HttpStatusCode.Unauthorized, await Send(payment, "wrong"));
         Assert.Equal(HttpStatusCode.UnprocessableEntity, await Send(payment with { Amount = 1 }));
         Assert.Equal(HttpStatusCode.UnprocessableEntity, await Send(payment with { Currency = "USD" }));
@@ -204,11 +228,14 @@ public sealed partial class PostgresCoreCatalogTests
         Assert.True((await Json(await client.GetAsync("/api/account/entitlement"))).GetProperty("hasPremium").GetBoolean());
         Assert.False((await Json(await other.GetAsync("/api/account/entitlement"))).GetProperty("hasPremium").GetBoolean());
         Assert.Equal(1, await db.AdminAuditEvents.CountAsync(x => x.TargetUserId == user.Id && x.Action == "SandboxPaymentVerified"));
-        var next = (await Json(await other.PostAsync(orders, null))).GetProperty("id").GetGuid();
-        Assert.Equal(HttpStatusCode.Conflict, await Send(payment with { OrderId = next, ProviderOrderReference = next.ToString("N"),
+        var nextOrder = await Json(await other.PostAsync(orders, null));
+        var next = nextOrder.GetProperty("id").GetGuid();
+        var nextRef = nextOrder.GetProperty("transferReference").GetString()!;
+        Assert.NotEqual(reference, nextRef);
+        Assert.Equal(HttpStatusCode.Conflict, await Send(payment with { OrderId = next, ProviderOrderReference = nextRef,
             PaidAtUtc = DateTimeOffset.UtcNow }));
         Assert.Equal("Cancelled", (await Json(await other.PostAsync($"{orders}/{next}/cancel", null))).GetProperty("status").GetString());
-        Assert.Equal(HttpStatusCode.Conflict, await Send(payment with { OrderId = next, ProviderOrderReference = next.ToString("N"),
+        Assert.Equal(HttpStatusCode.Conflict, await Send(payment with { OrderId = next, ProviderOrderReference = nextRef,
             TransactionReference = Guid.NewGuid().ToString("N"), PaidAtUtc = DateTimeOffset.UtcNow }));
 
         async Task<HttpStatusCode> Send(VerifiedPayment receipt, string? forcedSignature = null)
@@ -253,23 +280,28 @@ public sealed partial class PostgresCoreCatalogTests
             await db.Database.MigrateAsync();
             await SignInFixture(authenticated, scope.ServiceProvider, db);
             const string orders = "/api/premium/payments/orders";
-            var old = (await Json(await authenticated.PostAsync(orders, null))).GetProperty("id").GetGuid();
+            var oldOrder = await Json(await authenticated.PostAsync(orders, null));
+            var old = oldOrder.GetProperty("id").GetGuid();
             var oldPaidAt = clock.GetUtcNow();
-            clock.Advance(TimeSpan.FromMinutes(31));
-            await WriteReceipt(old, oldPaidAt);
+            Assert.Equal(oldPaidAt.AddMinutes(15), oldOrder.GetProperty("expiresAtUtc").GetDateTimeOffset());
+            clock.Advance(TimeSpan.FromMinutes(15));
+            await WriteReceipt(old, oldOrder.GetProperty("transferReference").GetString()!, oldPaidAt);
+            Assert.Equal("Expired", (await Json(await authenticated.GetAsync($"{orders}/{old}"))).GetProperty("status").GetString());
+            Assert.Null((await Json(await authenticated.GetAsync($"{orders}/{old}"))).GetProperty("sandboxQrPath").GetString());
             Assert.Equal(HttpStatusCode.Conflict,
                 (await authenticated.PostAsync($"{orders}/{old}/reconcile", null)).StatusCode);
             Assert.False((await Json(await authenticated.GetAsync("/api/account/entitlement"))).GetProperty("hasPremium").GetBoolean());
 
-            var fresh = (await Json(await authenticated.PostAsync(orders, null))).GetProperty("id").GetGuid();
+            var freshOrder = await Json(await authenticated.PostAsync(orders, null));
+            var fresh = freshOrder.GetProperty("id").GetGuid();
             Assert.Equal("Pending", (await Json(await authenticated.PostAsync($"{orders}/{fresh}/reconcile", null))).GetProperty("status").GetString());
-            await WriteReceipt(fresh, clock.GetUtcNow());
+            await WriteReceipt(fresh, freshOrder.GetProperty("transferReference").GetString()!, clock.GetUtcNow());
             Assert.Equal("Paid", (await Json(await authenticated.PostAsync($"{orders}/{fresh}/reconcile", null))).GetProperty("status").GetString());
             Assert.True((await Json(await authenticated.GetAsync("/api/account/entitlement"))).GetProperty("hasPremium").GetBoolean());
 
-            Task WriteReceipt(Guid id, DateTimeOffset paidAt)
+            Task WriteReceipt(Guid id, string reference, DateTimeOffset paidAt)
             {
-                var body = JsonSerializer.SerializeToUtf8Bytes(new VerifiedPayment(id, id.ToString("N"), Guid.NewGuid().ToString("N"),
+                var body = JsonSerializer.SerializeToUtf8Bytes(new VerifiedPayment(id, reference, Guid.NewGuid().ToString("N"),
                     "Paid", 49000, "VND", paidAt), new JsonSerializerOptions(JsonSerializerDefaults.Web));
                 var timestamp = clock.GetUtcNow().ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
                 var message = Encoding.UTF8.GetBytes(timestamp + ".").Concat(body).ToArray();
@@ -281,6 +313,302 @@ public sealed partial class PostgresCoreCatalogTests
         finally
         {
             receiptDirectory.Delete(recursive: true);
+        }
+    }
+
+    [PostgresFact]
+    public async Task SandboxPayment_LocalOperatorConfirmsOnceAndBuyerObservesPaid()
+    {
+        var clock = new MutableClock(new(2026, 11, 27, 12, 0, 0, TimeSpan.Zero));
+        await using var baseFactory = Factory();
+        await using var factory = baseFactory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+        {
+            services.RemoveAll<TimeProvider>();
+            services.AddSingleton<TimeProvider>(clock);
+            services.Configure<PremiumPaymentOptions>(settings =>
+            {
+                settings.EnableDevelopmentSandbox = true;
+                settings.SandboxWebhookKey = SandboxKey;
+            });
+        }));
+        using var client = factory.CreateClient();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<CoreUpDbContext>();
+        await db.Database.MigrateAsync();
+        var user = await SignInFixture(client, scope.ServiceProvider, db);
+
+        const string path = "/api/premium/payments/orders";
+        var order = await Json(await client.PostAsync(path, null));
+        var id = order.GetProperty("id").GetGuid();
+        Assert.Equal("Pending", order.GetProperty("status").GetString());
+        var forgedRequest = await Json(await client.PostAsJsonAsync($"{path}/{id}/reconcile", new { status = "Paid" }));
+        Assert.Equal("Pending", forgedRequest.GetProperty("status").GetString());
+        Assert.False((await Json(await client.GetAsync("/api/account/entitlement"))).GetProperty("hasPremium").GetBoolean());
+
+        async Task<PaymentOrderResponse> Confirm()
+        {
+            await using var command = factory.Services.CreateAsyncScope();
+            return await command.ServiceProvider.GetRequiredService<PremiumPaymentService>().ConfirmSandboxAsync(id, default);
+        }
+        var confirmations = await Task.WhenAll(Confirm(), Confirm());
+        Assert.All(confirmations, result => Assert.Equal("Paid", result.Status));
+        Assert.Equal("Paid", (await Json(await client.PostAsync($"{path}/{id}/reconcile", null))).GetProperty("status").GetString());
+        var entitlement = await Json(await client.GetAsync("/api/account/entitlement"));
+        Assert.True(entitlement.GetProperty("hasPremium").GetBoolean());
+        Assert.Equal(clock.GetUtcNow().AddDays(30), entitlement.GetProperty("expiresAt").GetDateTimeOffset());
+        Assert.Equal("SandboxBankTransfer", entitlement.GetProperty("source").GetString());
+        Assert.Equal(1, await db.AdminAuditEvents.CountAsync(x => x.TargetUserId == user.Id && x.Action == "SandboxPaymentVerified"));
+    }
+
+    [PostgresFact]
+    public async Task BankCheckout_DisabledWithoutReviewedSourceEvenWhenTermsAreConfigured()
+    {
+        await using var baseFactory = Factory();
+        await using var factory = baseFactory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            services.Configure<PremiumPaymentOptions>(ConfigureBankTransfer)));
+        using var client = factory.CreateClient();
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<CoreUpDbContext>();
+        await db.Database.MigrateAsync();
+        var user = await SignInFixture(client, scope.ServiceProvider, db);
+
+        const string path = "/api/premium/payments";
+        var offer = await Json(await client.GetAsync(path + "/offer"));
+        Assert.False(offer.GetProperty("available").GetBoolean());
+        Assert.Equal("Unavailable", offer.GetProperty("mode").GetString());
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await client.PostAsync(path + "/orders", null)).StatusCode);
+        Assert.False(await db.PremiumPaymentOrders.AnyAsync(x => x.UserId == user.Id));
+    }
+
+    [PostgresFact]
+    public async Task BankCheckout_ReadOnlySourceCannotOpenCheckoutOrSettleExistingOrder()
+    {
+        await using var baseFactory = Factory();
+        await using var factory = baseFactory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+        {
+            services.Configure<PremiumPaymentOptions>(ConfigureBankTransfer);
+            services.AddScoped<IPremiumBankTransferSource, UnverifiedBankSource>();
+        }));
+        using var client = factory.CreateClient();
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<CoreUpDbContext>();
+        await db.Database.MigrateAsync();
+        var user = await SignInFixture(client, scope.ServiceProvider, db);
+        var now = DateTime.UtcNow;
+        var order = new PremiumPaymentOrder
+        {
+            Id = Guid.NewGuid(), UserId = user.Id, Provider = "TpBankTransfer", Product = "PremiumBankTransfer",
+            Currency = "VND", Amount = 10_000, EntitlementDays = 30, CreatedAtUtc = now, ExpiresAtUtc = now.AddMinutes(15),
+            ProviderOrderReference = "CUP" + Guid.NewGuid().ToString("N")[..20].ToUpperInvariant(),
+            ReceivingAccount = "0000000", ReceivingName = "FIXTURE"
+        };
+        db.PremiumPaymentOrders.Add(order);
+        await db.SaveChangesAsync();
+
+        const string path = "/api/premium/payments";
+        Assert.False((await Json(await client.GetAsync(path + "/offer"))).GetProperty("available").GetBoolean());
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await client.PostAsync(path + "/orders", null)).StatusCode);
+        var document = await Json(await client.GetAsync($"{path}/orders/{order.Id}"));
+        Assert.Equal(JsonValueKind.Null, document.GetProperty("transfer").ValueKind);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await client.GetAsync($"{path}/orders/{order.Id}/qr")).StatusCode);
+        var result = await Json(await client.PostAsync($"{path}/orders/{order.Id}/reconcile", null));
+        Assert.Equal("Pending", result.GetProperty("status").GetString());
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("transfer").ValueKind);
+        Assert.False(await db.PremiumEntitlements.AnyAsync(x => x.UserId == user.Id));
+    }
+
+    private sealed class UnverifiedBankSource : IPremiumBankTransferSource
+    {
+        public Task<IReadOnlyList<BankTransferEvidence>> FindTransfersAsync(PremiumPaymentOrder order, CancellationToken ct) =>
+            throw new InvalidOperationException("Read-only sources must never be called by settlement.");
+    }
+
+    [PostgresFact]
+    public async Task BankCheckout_TingoCandidateFlagsReviewWithoutGrantingPremium()
+    {
+        var sheet = new ReviewSheetFixture();
+        await using var baseFactory = Factory();
+        await using var factory = baseFactory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+        {
+            services.RemoveAll<ITingoSheetOrderReview>();
+            services.AddSingleton<ITingoSheetOrderReview>(sheet);
+        }));
+        using var client = factory.CreateClient();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<CoreUpDbContext>();
+        await db.Database.MigrateAsync();
+        var user = await SignInFixture(client, scope.ServiceProvider, db);
+        var reference = "CUP" + Guid.NewGuid().ToString("N")[..20].ToUpperInvariant();
+        var now = DateTime.UtcNow;
+        var order = new PremiumPaymentOrder
+        {
+            Id = Guid.NewGuid(), UserId = user.Id, Provider = "TpBankTransfer", Product = "PremiumBankTransfer",
+            Currency = "VND", Amount = 10_000, EntitlementDays = 30, CreatedAtUtc = now, ExpiresAtUtc = now.AddMinutes(15),
+            ProviderOrderReference = reference, ReceivingAccount = "0000000", ReceivingName = "FIXTURE"
+        };
+        db.PremiumPaymentOrders.Add(order);
+        await db.SaveChangesAsync();
+
+        const string payments = "/api/premium/payments";
+        var offer = await Json(await client.GetAsync(payments + "/offer"));
+        Assert.False(offer.GetProperty("available").GetBoolean());
+        Assert.Equal(order.Id, offer.GetProperty("openOrder").GetProperty("id").GetGuid());
+        Assert.Equal(JsonValueKind.Null, offer.GetProperty("openOrder").GetProperty("transfer").ValueKind);
+        var status = $"{payments}/orders/{order.Id}";
+        Assert.Equal("Pending", (await Json(await client.PostAsync(status + "/reconcile", null))).GetProperty("status").GetString());
+        sheet.Unavailable = true;
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await client.PostAsync(status + "/reconcile", null)).StatusCode);
+        Assert.Equal("Pending", (await Json(await client.GetAsync(status))).GetProperty("status").GetString());
+        sheet.Unavailable = false;
+        sheet.Candidates = [new(2, reference, 10_000)];
+        Assert.Equal("NeedsReview", (await Json(await client.PostAsync(status + "/reconcile", null))).GetProperty("status").GetString());
+        Assert.False((await Json(await client.GetAsync("/api/account/entitlement"))).GetProperty("hasPremium").GetBoolean());
+        Assert.False(await db.AdminAuditEvents.AnyAsync(x => x.TargetUserId == user.Id && x.Action == "BankTransferVerified"));
+        db.ChangeTracker.Clear();
+        var persisted = await db.PremiumPaymentOrders.FindAsync(order.Id);
+        Assert.Null(persisted!.TransactionReference);
+        Assert.Null(persisted.VerifiedAtUtc);
+    }
+
+    private sealed class ReviewSheetFixture : ITingoSheetOrderReview
+    {
+        public bool Enabled => true;
+        public bool Unavailable { get; set; }
+        public IReadOnlyList<TingoSheetCandidate> Candidates { get; set; } = [];
+        public Task<IReadOnlyList<TingoSheetCandidate>> FindCandidatesAsync(string reference, CancellationToken ct) =>
+            Unavailable ? throw new AppException(503, "Sheet fixture unavailable.") : Task.FromResult(Candidates);
+    }
+
+    [PostgresFact]
+    public async Task BankCheckout_AuthenticExactTransferGrantsOnceAndConflictingEvidenceNeedsReview()
+    {
+        var source = new BankTransferFixture();
+        var clock = new MutableClock(new(2026, 11, 27, 12, 0, 0, TimeSpan.Zero));
+        await using var baseFactory = Factory();
+        await using var factory = baseFactory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+        {
+            services.Configure<PremiumPaymentOptions>(ConfigureBankTransfer);
+            services.AddSingleton<IPremiumBankTransferSource>(source);
+            services.RemoveAll<TimeProvider>();
+            services.AddSingleton<TimeProvider>(clock);
+        }));
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<CoreUpDbContext>();
+        await db.Database.MigrateAsync();
+        const string api = "/api/premium/payments";
+        const string orders = api + "/orders";
+        var failureCases = new Func<BankTransferEvidence, IReadOnlyList<BankTransferEvidence>>[]
+        {
+            row => [row with { IsAuthenticated = false }],
+            row => [row with { IsIncoming = false }],
+            row => [row with { TransactionId = null }],
+            row => [row with { Content = "X" + row.Content }],
+            row => [row with { Content = row.Content + " EXTRA CUP00000000000000000000" }],
+            row => [row with { Amount = row.Amount - 1 }],
+            row => [row with { Currency = "USD" }],
+            row => [row with { ReceivingAccount = "0001" }],
+            row => [row with { PaidAtUtc = row.PaidAtUtc?.AddMinutes(20) }],
+            row => [row, row with { Amount = row.Amount - 1 }],
+        };
+        foreach (var failure in failureCases)
+        {
+            using var tester = factory.CreateClient();
+            await SignInFixture(tester, scope.ServiceProvider, db);
+            var pending = await Json(await tester.PostAsync(orders, null));
+            var id = pending.GetProperty("id").GetGuid();
+            var evidence = Evidence(pending);
+            source.Transfers[id] = failure(evidence);
+            var review = await Json(await tester.PostAsync($"{orders}/{id}/reconcile", null));
+            Assert.Equal("NeedsReview", review.GetProperty("status").GetString());
+            Assert.Equal(JsonValueKind.Null, review.GetProperty("transfer").ValueKind);
+            source.Transfers[id] = [evidence];
+            Assert.Equal("NeedsReview", (await Json(await tester.PostAsync($"{orders}/{id}/reconcile", null))).GetProperty("status").GetString());
+            Assert.False((await Json(await tester.GetAsync("/api/account/entitlement"))).GetProperty("hasPremium").GetBoolean());
+        }
+
+        using var first = factory.CreateClient();
+        using var other = factory.CreateClient();
+        var firstUser = await SignInFixture(first, scope.ServiceProvider, db);
+        var secondUser = await SignInFixture(other, scope.ServiceProvider, db);
+        Assert.True((await Json(await first.GetAsync(api + "/offer"))).GetProperty("available").GetBoolean());
+        var order = await Json(await first.PostAsync(orders, null));
+        var id1 = order.GetProperty("id").GetGuid();
+        Assert.Equal(id1, (await Json(await first.PostAsync(orders, null))).GetProperty("id").GetGuid());
+        Assert.Equal(id1, (await Json(await first.GetAsync(api + "/offer"))).GetProperty("openOrder").GetProperty("id").GetGuid());
+        var transfer = order.GetProperty("transfer");
+        Assert.Equal("TPBank", transfer.GetProperty("bank").GetString());
+        Assert.Equal(10_000, order.GetProperty("amount").GetInt64());
+        Assert.Equal(clock.GetUtcNow().AddMinutes(15), order.GetProperty("expiresAtUtc").GetDateTimeOffset());
+        Assert.Matches("^CUP[A-F0-9]{20}$", order.GetProperty("transferReference").GetString()!);
+        var qrPath = transfer.GetProperty("qrPath").GetString();
+        var qr = await first.GetAsync(qrPath);
+        Assert.Equal(HttpStatusCode.OK, qr.StatusCode);
+        Assert.Equal("image/png", qr.Content.Headers.ContentType?.MediaType);
+        var png = await qr.Content.ReadAsByteArrayAsync();
+        Assert.Equal(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }, png[..8]);
+        Assert.Equal(HttpStatusCode.NotFound, (await other.GetAsync(qrPath)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await other.GetAsync($"{orders}/{id1}")).StatusCode);
+        Assert.Equal("Pending", (await Json(await first.PostAsync($"{orders}/{id1}/reconcile", null))).GetProperty("status").GetString());
+        source.FailureOnce = id1;
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await first.PostAsync($"{orders}/{id1}/reconcile", null)).StatusCode);
+        Assert.Equal("Pending", (await Json(await first.GetAsync($"{orders}/{id1}"))).GetProperty("status").GetString());
+
+        var second = await Json(await other.PostAsync(orders, null));
+        var id2 = second.GetProperty("id").GetGuid();
+        var secondPng = await other.GetByteArrayAsync(second.GetProperty("transfer").GetProperty("qrPath").GetString());
+        Assert.False(png.SequenceEqual(secondPng));
+        var shared = Evidence(order);
+        source.Transfers[id1] = [shared, shared];
+        source.Transfers[id2] = [Evidence(second) with { TransactionId = shared.TransactionId }];
+        var results = await Task.WhenAll(first.PostAsync($"{orders}/{id1}/reconcile", null),
+            other.PostAsync($"{orders}/{id2}/reconcile", null));
+        var statuses = await Task.WhenAll(results.Select(Json));
+        Assert.Equal(new[] { "NeedsReview", "Paid" }, statuses.Select(x => x.GetProperty("status").GetString()).Order().ToArray());
+        var winner = statuses[0].GetProperty("status").GetString() == "Paid" ? first : other;
+        var winnerId = ReferenceEquals(winner, first) ? id1 : id2;
+        Assert.Equal("Paid", (await Json(await winner.PostAsync($"{orders}/{winnerId}/reconcile", null))).GetProperty("status").GetString());
+        Assert.Equal(HttpStatusCode.Conflict, (await winner.PostAsync(orders, null)).StatusCode);
+        var granted = await Json(await winner.GetAsync("/api/account/entitlement"));
+        Assert.True(granted.GetProperty("hasPremium").GetBoolean());
+        Assert.Equal(clock.GetUtcNow().AddDays(30), granted.GetProperty("expiresAt").GetDateTimeOffset());
+        Assert.Equal(1, await db.AdminAuditEvents.CountAsync(x => x.Action == "BankTransferVerified" &&
+            (x.TargetUserId == firstUser.Id || x.TargetUserId == secondUser.Id)));
+
+        using var delayed = factory.CreateClient();
+        await SignInFixture(delayed, scope.ServiceProvider, db);
+        var lateOrder = await Json(await delayed.PostAsync(orders, null));
+        var lateId = lateOrder.GetProperty("id").GetGuid();
+        var onTimeTransfer = Evidence(lateOrder);
+        clock.Advance(TimeSpan.FromMinutes(16));
+        Assert.Equal("Expired", (await Json(await delayed.GetAsync($"{orders}/{lateId}"))).GetProperty("status").GetString());
+        source.Transfers[lateId] = [onTimeTransfer]; // Delivered late, with an authenticated in-window bank timestamp.
+        Assert.Equal("Paid", (await Json(await delayed.PostAsync($"{orders}/{lateId}/reconcile", null))).GetProperty("status").GetString());
+
+        BankTransferEvidence Evidence(JsonElement item) => new(true, true, Guid.NewGuid().ToString("N"),
+            item.GetProperty("transferReference").GetString(), item.GetProperty("amount").GetInt64(), "VND",
+            "TPBank", item.GetProperty("transfer").GetProperty("account").GetString(), clock.GetUtcNow());
+    }
+
+    private static void ConfigureBankTransfer(PremiumPaymentOptions settings)
+    {
+        settings.EnableInternalBankTransfer = true;
+        settings.BankTransferReceivingAccount = "0000000";
+        settings.BankTransferReceivingName = "TEST FIXTURE";
+    }
+
+    private sealed class BankTransferFixture : IPremiumBankTransferSource
+    {
+        public bool CanVerifyTransactions => true;
+        public Dictionary<Guid, IReadOnlyList<BankTransferEvidence>> Transfers { get; } = [];
+        public Guid? FailureOnce { get; set; }
+        public Task<IReadOnlyList<BankTransferEvidence>> FindTransfersAsync(PremiumPaymentOrder order, CancellationToken ct)
+        {
+            if (FailureOnce == order.Id)
+            {
+                FailureOnce = null;
+                throw new AppException(503, "Fixture source unavailable.");
+            }
+            return Task.FromResult(Transfers.GetValueOrDefault(order.Id) ?? []);
         }
     }
 

@@ -43,18 +43,7 @@ public sealed class RecoveryScheduleService(CoreUpDbContext db, TimeProvider clo
         {
             var row = byDate.GetValueOrDefault(day);
             var completed = row is not null && attended.TryGetValue(row.Id, out var sessionId) ? sessionId : (Guid?)null;
-            var status = row?.Kind switch
-            {
-                CoreDayKind.Workout when completed.HasValue => ScheduleStatus.Completed,
-                CoreDayKind.Workout when row.LocalDate < CoreLocalCalendar.LocalDate(now, CoreLocalCalendar.Zone(row.TimeZoneId)) => ScheduleStatus.Missed,
-                CoreDayKind.Workout => ScheduleStatus.Workout,
-                CoreDayKind.Rest => ScheduleStatus.Rest,
-                CoreDayKind.Recovery => ScheduleStatus.Recovery,
-                CoreDayKind.Rescheduled => ScheduleStatus.Rescheduled,
-                _ => ScheduleStatus.Unplanned
-            };
-            return new CalendarDayResponse(day, row?.TimeZoneId ?? zone.Id, status, row?.Id,
-                row?.Kind == CoreDayKind.Workout ? row.WorkoutPlanId : null, completed, row?.RescheduledTo, actual.GetValueOrDefault(day));
+            return MapDay(day, zone, now, row, completed, actual.GetValueOrDefault(day));
         }).ToArray();
         var streak = 0;
         foreach (var row in scheduled.Where(x => x.Kind == CoreDayKind.Workout).Reverse())
@@ -72,6 +61,85 @@ public sealed class RecoveryScheduleService(CoreUpDbContext db, TimeProvider clo
             : $"Đã hoàn thành {completedCount}/{planned} buổi theo lịch; còn {remaining} buổi đến hạn.";
         return new(zone.Id, today, first, last, days, planned, completedCount, remaining,
             days.Sum(x => x.ActualCompletedSessions), streak, checkIns, review);
+    }
+
+    public async Task<CoachScheduleResponse> GetCoachTodayAsync(Guid userId, string? timeZoneId, CancellationToken ct)
+    {
+        var now = clock.GetUtcNow().UtcDateTime;
+        await PremiumAccess.RequireAsync(db, userId, now, ct);
+        var deviceZone = CoreLocalCalendar.Zone(timeZoneId);
+        var scheduled = await db.CoreCalendarDays.AsNoTracking().Where(x => x.UserId == userId && x.IsCurrent)
+            .OrderBy(x => x.LocalDate).ToArrayAsync(ct);
+        var day = scheduled.LastOrDefault(x => x.LocalDate == CoreLocalCalendar.LocalDate(now, CoreLocalCalendar.Zone(x.TimeZoneId)));
+        var anchor = day ?? scheduled.LastOrDefault();
+        var zone = anchor is null ? deviceZone : CoreLocalCalendar.Zone(anchor.TimeZoneId);
+        var today = CoreLocalCalendar.LocalDate(now, zone);
+        if (anchor is null)
+        {
+            var accepted = await db.TrainingProposals.AnyAsync(x => x.UserId == userId && x.State == ProposalState.Accepted, ct);
+            var status = accepted ? "SyncRequired" : (await db.TrainingProposals.AsNoTracking()
+                .Where(x => x.UserId == userId && (x.State == ProposalState.Pending || x.State == ProposalState.Deferred))
+                .OrderByDescending(x => x.CreatedAtUtc).ThenByDescending(x => x.Id)
+                .Select(x => (ProposalState?)x.State).FirstOrDefaultAsync(ct)) switch
+                {
+                    ProposalState.Pending => "ProposalPending",
+                    ProposalState.Deferred => "ProposalDeferred",
+                    _ => "Unplanned"
+                };
+            return new(status, zone.Id, today, null, null, null, null, false);
+        }
+
+        var planDays = scheduled.Where(x => x.WorkoutPlanId == anchor.WorkoutPlanId).ToArray();
+        var starts = planDays[0].LocalDate;
+        var ends = planDays[^1].LocalDate;
+        var planName = await db.WorkoutPlans.Where(x => x.Id == anchor.WorkoutPlanId && x.UserId == userId)
+            .Select(x => x.Name).SingleOrDefaultAsync(ct);
+        if (day is null)
+            return new(today < starts ? "StartsLater" : today > ends ? "Ended" : "SyncRequired",
+                zone.Id, today, starts, ends, planName, null, false);
+
+        var completed = await db.WorkoutSessions.AsNoTracking()
+            .Where(x => x.UserId == userId && x.ScheduleDayId == day.Id && x.Status == WorkoutSessionStatus.Completed)
+            .Select(x => (Guid?)x.Id).SingleOrDefaultAsync(ct);
+        var actual = (await ActualDatesAsync(db, userId, zone, today, today, ct)).Length;
+        var result = MapDay(today, zone, now, day, completed, actual);
+        var extraAllowed = (result.Status is ScheduleStatus.Rest or ScheduleStatus.Recovery or ScheduleStatus.Completed) &&
+            await CanOfferExtraWorkoutAsync(userId, now, ct);
+        return new(result.Status.ToString(), zone.Id, today, starts, ends, planName, result, extraAllowed);
+    }
+
+    private async Task<bool> CanOfferExtraWorkoutAsync(Guid userId, DateTime now, CancellationToken ct)
+    {
+        var recovery = await db.WeeklyCheckIns.AsNoTracking().Where(x => x.UserId == userId)
+            .OrderByDescending(x => x.RecordedAtUtc).FirstOrDefaultAsync(ct);
+        if (recovery is not { Recovery: RecoveryRating.Recovered, PainOrLimitation: false } ||
+            recovery.RecordedAtUtc <= now.AddDays(-14) || recovery.Fatigue >= 4)
+            return false;
+
+        var profile = await db.UserProfiles.AsNoTracking().SingleOrDefaultAsync(x => x.UserId == userId, ct);
+        if (profile is null || FitnessAssessmentScoring.FromProfile(profile) is not { HasSafetyConcern: false } assessment)
+            return false;
+        var levels = assessment.AllowedLevels.ToArray();
+        return await db.WorkoutPlans.AnyAsync(x => x.UserId == userId && x.IsActive && !x.IsPremium &&
+                levels.Contains(x.Difficulty) &&
+                x.Exercises.Any() && x.Exercises.All(e => e.Exercise.IsActive && e.Exercise.MuscleGroup == "Core"), ct);
+    }
+
+    private static CalendarDayResponse MapDay(DateOnly date, TimeZoneInfo zone, DateTime now, CoreCalendarDay? row,
+        Guid? completed, int actual)
+    {
+        var status = row?.Kind switch
+        {
+            CoreDayKind.Workout when completed.HasValue => ScheduleStatus.Completed,
+            CoreDayKind.Workout when row.LocalDate < CoreLocalCalendar.LocalDate(now, CoreLocalCalendar.Zone(row.TimeZoneId)) => ScheduleStatus.Missed,
+            CoreDayKind.Workout => ScheduleStatus.Workout,
+            CoreDayKind.Rest => ScheduleStatus.Rest,
+            CoreDayKind.Recovery => ScheduleStatus.Recovery,
+            CoreDayKind.Rescheduled => ScheduleStatus.Rescheduled,
+            _ => ScheduleStatus.Unplanned
+        };
+        return new(date, row?.TimeZoneId ?? zone.Id, status, row?.Id,
+            row?.Kind == CoreDayKind.Workout ? row.WorkoutPlanId : null, completed, row?.RescheduledTo, actual);
     }
 
     public async Task RescheduleAsync(Guid userId, Guid dayId, RescheduleRequest request, CancellationToken ct)

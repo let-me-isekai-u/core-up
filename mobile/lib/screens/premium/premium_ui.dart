@@ -333,14 +333,17 @@ bool _canShowPremiumOffer(EntitlementProvider entitlement) =>
     entitlement.isKnown &&
     !entitlement.hasPremium;
 
-void openPaywall(BuildContext context) {
+Future<void> openPaywall(BuildContext context) async {
   if (!_canShowPremiumOffer(context.read<EntitlementProvider>())) return;
-  Navigator.of(context).push<void>(
+  final paid = await Navigator.of(context).push<bool>(
     MaterialPageRoute(
       builder: (_) => const PremiumPaywallScreen(),
       fullscreenDialog: true,
     ),
   );
+  if (context.mounted && paid == true) {
+    ShellTabs.maybeOf(context)?.select(shellPremiumTab);
+  }
 }
 
 class PremiumLockedView extends StatelessWidget {

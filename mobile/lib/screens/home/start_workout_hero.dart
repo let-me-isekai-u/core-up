@@ -43,32 +43,43 @@ class _StartWorkoutHeroState extends State<StartWorkoutHero>
 
   // ───────────── decision ─────────────
 
+  bool _handlingStart = false;
+
   Future<void> _onStart() async {
-    if (_busy) return;
-    final auth = context.read<AuthProvider>();
-    if (!auth.isAuthenticated) {
-      // Guest: the default Core plan, no survey and no measurements.
-      await Navigator.of(
-        context,
-      ).push(fadeRoute(const WorkoutPreviewScreen.guest()));
-      return;
-    }
-    setState(() => _busy = true);
+    if (_handlingStart) return;
+    _handlingStart = true;
     try {
-      await _decide();
+      if (!context.read<AuthProvider>().isAuthenticated) {
+        await Navigator.of(
+          context,
+        ).push(fadeRoute(const WorkoutPreviewScreen.guest()));
+      } else {
+        setState(() => _busy = true);
+        await _decide();
+      }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      _handlingStart = false;
+      _stopLoading();
     }
+  }
+
+  void _stopLoading() {
+    if (mounted && _busy) setState(() => _busy = false);
   }
 
   Future<void> _decide() async {
     final readiness = context.read<ReadinessProvider>();
-    if (readiness.data == null) await readiness.load();
-    if (!mounted) return;
+    final entitlement = context.read<EntitlementProvider>();
+    final owner = context.read<AuthProvider>().sessionOwner;
+    final loaded = await readiness.load();
+    await entitlement.refresh();
+    if (!mounted || context.read<AuthProvider>().sessionOwner != owner) return;
     final r = readiness.data;
-    if (r == null) {
+    if (!loaded || r == null || !entitlement.isKnown) {
       _snack(
-        readiness.error ?? 'Chưa tải được trạng thái hồ sơ. Vui lòng thử lại.',
+        readiness.error ??
+            entitlement.error ??
+            'Chưa tải được trạng thái hồ sơ. Vui lòng thử lại.',
       );
       return;
     }
@@ -76,8 +87,7 @@ class _StartWorkoutHeroState extends State<StartWorkoutHero>
       await _sheet(
         icon: Icons.checklist_rounded,
         title: 'Chọn mức tập trước khi bắt đầu',
-        body:
-            'Trả lời bảng hỏi ngắn 7 câu để nhận giáo trình Core chuẩn theo mức. Không cần chiều cao, cân nặng hay BMI.',
+        body: 'Trả lời bảng hỏi 7 câu để nhận giáo trình Core theo mức tập.',
         actions: [
           (
             'Bổ sung khảo sát',
@@ -88,116 +98,184 @@ class _StartWorkoutHeroState extends State<StartWorkoutHero>
       );
       return;
     }
-    if (!context.read<EntitlementProvider>().hasPremium) {
+    if (!entitlement.hasPremium) {
       await _startStandard();
       return;
     }
     await _decidePremium(r);
   }
 
-  Future<void> _decidePremium(SurveyReadiness r) async {
+  Future<void> _decidePremium(SurveyReadiness readiness) async {
     final premium = context.read<PremiumProvider>();
-    if (premium.calendar == null)
-      await premium.loadCalendar(
-        period: CalendarPeriod.week,
-        date: DateTime.now(),
-      );
+    final loaded = await premium.loadCoachSchedule();
     if (!mounted) return;
-    final calendar = premium.calendar;
-    if (calendar == null) {
-      _snack(
-        premium.calendarError ??
-            'Chưa tải được lịch hôm nay. Vui lòng thử lại.',
-      );
+    final schedule = premium.coachSchedule;
+    if (!loaded || schedule == null) {
+      _snack(premium.coachError ?? 'Chưa tải được lịch. Vui lòng thử lại.');
       return;
     }
-    final day = calendar.dayOf(calendar.today);
-    // The standard Free plan stays available to Premium only when the server says so.
-    final standard = r.standardWorkoutAvailable
+
+    final day = schedule.day;
+    final blocked =
+        readiness.training.needsReview || readiness.scheduledPlanNeedsReview;
+    void openCalendar() => Navigator.of(context).push(
+      fadeRoute(
+        PremiumCalendarScreen(
+          initialDate: schedule.status == 'StartsLater'
+              ? schedule.startsOn
+              : day?.rescheduledTo ?? schedule.today,
+        ),
+      ),
+    );
+    final calendar = ('Xem lịch', openCalendar, true);
+    final extra =
+        schedule.extraWorkoutAllowed &&
+            readiness.standardWorkoutAvailable &&
+            readiness.training.ready &&
+            !blocked
         ? <(String, VoidCallback, bool)>[
-            (
-              'Tập giáo trình chuẩn (không tính vào lịch)',
-              _startStandard,
-              false,
-            ),
+            ('Cân nhắc tập thêm', _confirmExtra, false),
           ]
         : <(String, VoidCallback, bool)>[];
-    switch (day?.status) {
+
+    switch (schedule.status) {
       case 'Workout'
-          when day?.workoutPlanId != null && day?.scheduleDayId != null:
+          when !blocked &&
+              day?.workoutPlanId != null &&
+              day?.scheduleDayId != null:
+        _stopLoading();
         await Navigator.of(
           context,
         ).push(fadeRoute(WorkoutPreviewScreen.premium(day!)));
-        if (mounted)
-          await premium.loadCalendar(
-            period: CalendarPeriod.week,
-            date: DateTime.now(),
-          );
-      case 'Completed':
+        if (mounted) await premium.loadCoachSchedule(refreshAfterChange: true);
+        return;
+      case 'Rest' || 'Recovery' || 'Completed':
+        final completed = schedule.status == 'Completed';
         await _sheet(
-          icon: Icons.verified_rounded,
-          title: 'Bạn đã hoàn thành buổi hôm nay',
-          body:
-              'Buổi Core theo lịch hôm nay đã được ghi nhận. Nghỉ ngơi để cơ thể phục hồi cho buổi tiếp theo.',
-          actions: standard,
+          icon: completed ? Icons.verified_rounded : Icons.bedtime_outlined,
+          title: switch (schedule.status) {
+            'Completed' => 'Bạn đã hoàn thành buổi hôm nay',
+            'Rest' => 'Hôm nay là ngày nghỉ',
+            _ => 'Hôm nay là ngày phục hồi',
+          },
+          body: completed
+              ? 'Buổi Core theo lịch đã hoàn thành. Hôm nay hệ thống ghi nhận ${day?.actualCompletedSessions ?? 1} buổi tập. Kế hoạch khuyến nghị nghỉ để phục hồi.'
+              : 'Kế hoạch khuyến nghị nghỉ Core hôm nay để cơ thể phục hồi.',
+          actions: [
+            calendar,
+            if (blocked)
+              (
+                'Xem lại điều kiện tập',
+                () => openSurvey(context, focus: SurveyFocus.training),
+                false,
+              ),
+            ...extra,
+          ],
         );
-      case 'Rest' || 'Recovery':
-        await _sheet(
-          icon: Icons.bedtime_outlined,
-          title: day?.status == 'Rest'
-              ? 'Hôm nay là ngày nghỉ Core'
-              : 'Hôm nay là ngày phục hồi',
-          body:
-              'Lịch Premium của bạn không có buổi Core hôm nay. Lịch sẽ không bị thay đổi. '
-              'Nếu vẫn muốn vận động, hãy chọn mức nhẹ và dừng khi đau hoặc mệt.',
-          actions: standard,
-        );
+        return;
       case 'Rescheduled':
         await _sheet(
           icon: Icons.event_repeat_rounded,
           title: 'Buổi hôm nay đã được dời',
           body: day?.rescheduledTo == null
-              ? 'Xem lịch để biết ngày tập mới.'
+              ? 'Mở lịch để xem ngày tập mới.'
               : 'Buổi Core đã dời sang ${vnDayLabel(day!.rescheduledTo!)}.',
+          actions: [calendar],
+        );
+        return;
+    }
+
+    if (blocked) {
+      await _sheet(
+        icon: Icons.health_and_safety_rounded,
+        danger: true,
+        title: 'Cần xem lại điều kiện tập',
+        body:
+            readiness.training.needsReview &&
+                readiness.training.warnings.isNotEmpty
+            ? readiness.training.warnings.first
+            : 'Có thông tin tập luyện cần được xem lại trước khi tiếp tục theo lịch cá nhân.',
+        actions: [
+          (
+            'Xem lại khảo sát',
+            () => openSurvey(context, focus: SurveyFocus.training),
+            true,
+          ),
+          if (schedule.startsOn != null) ('Xem lịch', openCalendar, false),
+        ],
+      );
+      return;
+    }
+
+    switch (schedule.status) {
+      case 'StartsLater' when schedule.startsOn != null:
+        await _sheet(
+          icon: Icons.event_available_rounded,
+          title: 'Lịch của bạn đã được xác nhận',
+          body:
+              'Kế hoạch bắt đầu vào ${vnDayLabel(schedule.startsOn!)}. '
+              'Mở lịch để xem ngày tập, nghỉ và phục hồi.',
+          actions: [calendar],
+        );
+      case 'SyncRequired' || 'Workout':
+        await _sheet(
+          icon: Icons.sync_rounded,
+          title: 'Cần đồng bộ lịch đã xác nhận',
+          body:
+              'Chưa tải được thông tin buổi tập hiện hành. Bạn có thể tải lại hoặc kiểm tra lịch.',
           actions: [
             (
-              'Xem lịch',
-              () => Navigator.of(
-                context,
-              ).push(fadeRoute(const PremiumCalendarScreen())),
+              'Tải lại lịch',
+              () async {
+                final ok = await premium.loadCoachSchedule(
+                  refreshAfterChange: true,
+                );
+                if (mounted)
+                  _snack(
+                    ok && premium.coachSchedule?.status != 'SyncRequired'
+                        ? 'Đã tải lại lịch. Hãy bấm Bắt đầu tập để tiếp tục.'
+                        : 'Thông tin lịch vẫn chưa đầy đủ. Bạn có thể kiểm tra trong màn Lịch.',
+                  );
+              },
               true,
             ),
-            ...standard,
+            ('Xem lịch', openCalendar, false),
           ],
         );
+      case 'Ended':
+        await _sheet(
+          icon: Icons.event_available_rounded,
+          title: 'Kế hoạch đã kết thúc',
+          body: 'Mở lịch để xem các buổi đã ghi nhận trong kế hoạch.',
+          actions: [calendar],
+        );
       default:
-        if (r.training.needsReview) {
+        if (readiness.training.incomplete) {
           await _sheet(
-            icon: Icons.health_and_safety_rounded,
-            danger: true,
-            title: 'Lịch cá nhân hóa đang tạm dừng',
-            body: r.training.warnings.isEmpty
-                ? 'Có lưu ý an toàn trong câu trả lời gần đây. Hãy trao đổi với chuyên viên y tế trước khi tập.'
-                : r.training.warnings.first,
-            actions: [('Xem lại khảo sát', () => openSurvey(context), true)],
-          );
-        } else if (r.actionableSections.isNotEmpty) {
-          await _sheet(
-            icon: Icons.error_outline_rounded,
-            title: 'Hoàn thiện hồ sơ để có lịch tập',
+            icon: Icons.checklist_rounded,
+            title: 'Hoàn thiện khảo sát để có lịch tập',
             body:
-                'Lịch Premium cần thêm thông tin từ khảo sát. Quyền Premium vẫn hoạt động.',
+                'Bổ sung thông tin tập luyện và phục hồi để nhận kế hoạch phù hợp.',
             actions: [
-              ('Bổ sung khảo sát', () => openSurvey(context), true),
-              ...standard,
+              (
+                'Bổ sung khảo sát',
+                () => openSurvey(context, focus: SurveyFocus.training),
+                true,
+              ),
             ],
           );
-        } else if (r.trainingPlanReady) {
+        } else if (readiness.trainingPlanReady) {
+          final hasProposal =
+              schedule.status == 'ProposalPending' ||
+              schedule.status == 'ProposalDeferred';
           await _sheet(
-            icon: Icons.tune_rounded,
-            title: 'Chưa có lịch cho hôm nay',
-            body:
-                'Hồ sơ đã đủ. Xem đề xuất lịch 4 tuần rồi tự chấp nhận hoặc từ chối.',
+            icon: Icons.event_note_rounded,
+            title: hasProposal
+                ? 'Đề xuất đang chờ bạn'
+                : 'Chưa có lịch đã xác nhận',
+            body: hasProposal
+                ? 'Mở đề xuất để xem lại kế hoạch đang chờ quyết định.'
+                : 'Hồ sơ tập luyện đã sẵn sàng. Bạn có thể xem đề xuất cho kế hoạch tiếp theo.',
             actions: [
               (
                 'Xem đề xuất lịch',
@@ -206,26 +284,69 @@ class _StartWorkoutHeroState extends State<StartWorkoutHero>
                 ).push(fadeRoute(const TrainingProposalScreen())),
                 true,
               ),
-              ...standard,
             ],
           );
-        } else if (standard.isNotEmpty) {
-          await _startStandard();
         } else {
-          _snack('Chưa có buổi tập khả dụng hôm nay.');
+          _snack('Chưa có buổi tập đã xác nhận hôm nay.');
         }
     }
   }
 
-  /// Free (or the optional Premium fallback): the backend's standard plan.
-  Future<void> _startStandard() async {
-    final workout = context.read<WorkoutProvider>();
-    if (workout.plan == null) await workout.home();
+  Future<void> _confirmExtra() async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Tập thêm ngoài lịch?'),
+        content: const Text(
+          'Đây là buổi Core chuẩn tự chọn. Buổi này không tính vào lịch và có thể ảnh hưởng khả năng hồi phục. '
+          'Dừng nếu thấy đau hoặc quá mệt.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: const Text('Nghỉ hôm nay'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('Xem trước buổi tập thêm'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true || !mounted) return;
+    final premium = context.read<PremiumProvider>();
+    final readiness = context.read<ReadinessProvider>();
+    final loaded = await readiness.load();
+    final calendarLoaded = await premium.loadCoachSchedule();
     if (!mounted) return;
-    if (workout.plan != null) {
+    final r = readiness.data;
+    if (!loaded ||
+        !calendarLoaded ||
+        premium.coachSchedule?.extraWorkoutAllowed != true ||
+        r == null ||
+        !r.training.ready ||
+        r.scheduledPlanNeedsReview ||
+        !r.standardWorkoutAvailable) {
+      _snack('Hiện chưa có buổi tập thêm phù hợp.');
+      return;
+    }
+    await _startStandard(allowGenerate: false);
+  }
+
+  /// Free (or the optional Premium fallback): the backend's standard plan.
+  Future<void> _startStandard({bool allowGenerate = true}) async {
+    final workout = context.read<WorkoutProvider>();
+    if (workout.plan == null || !allowGenerate) await workout.home();
+    if (!mounted) return;
+    if (workout.plan != null && (allowGenerate || workout.error == null)) {
+      _stopLoading();
       await Navigator.of(
         context,
       ).push(fadeRoute(const WorkoutPreviewScreen.free()));
+      return;
+    }
+    if (!allowGenerate) {
+      _snack(workout.error ?? 'Chưa tải được giáo trình tập thêm.');
       return;
     }
     await _sheet(
@@ -264,6 +385,7 @@ class _StartWorkoutHeroState extends State<StartWorkoutHero>
     required List<(String, VoidCallback, bool)> actions,
     bool danger = false,
   }) async {
+    _stopLoading();
     final status = CoreStatusColors.of(context);
     final color = danger ? status.danger : status.warning;
     final chosen = await showModalBottomSheet<VoidCallback>(
@@ -336,17 +458,21 @@ class _StartWorkoutHeroState extends State<StartWorkoutHero>
     if (r != null && r.assessment.incomplete)
       return 'Chọn mức tập (khoảng 2 phút) rồi bắt đầu';
     if (context.watch<EntitlementProvider>().hasPremium) {
-      final calendar = context.watch<PremiumProvider>().calendar;
-      return switch (calendar?.dayOf(calendar.today)?.status) {
-        'Workout' => 'Buổi Core theo lịch hôm nay',
+      final schedule = context.watch<PremiumProvider>().coachSchedule;
+      return switch (schedule?.status) {
+        'Workout'
+            when r?.training.needsReview == true ||
+                r?.scheduledPlanNeedsReview == true =>
+          'Buổi theo lịch cần xem lại điều kiện tập',
+        'Workout' => 'Buổi theo lịch · ${schedule?.planName ?? 'Core'}',
         'Completed' => 'Đã hoàn thành buổi theo lịch hôm nay',
-        'Rest' => 'Hôm nay nghỉ theo lịch',
+        'Rest' => 'Hôm nay là ngày nghỉ',
         'Recovery' => 'Hôm nay là ngày phục hồi',
         'Rescheduled' => 'Buổi hôm nay đã được dời',
-        _ =>
-          r != null && r.actionableSections.isNotEmpty
-              ? 'Hoàn thiện hồ sơ để có lịch tập'
-              : 'Xem buổi tập khả dụng hôm nay',
+        'StartsLater' when schedule?.startsOn != null =>
+          'Lịch đã xác nhận · bắt đầu ${vnShortDate(schedule!.startsOn!)}',
+        'SyncRequired' => 'Cần tải lại lịch đã xác nhận',
+        _ => 'Xem kế hoạch Core hôm nay',
       };
     }
     final plan = context.watch<WorkoutProvider>().plan;

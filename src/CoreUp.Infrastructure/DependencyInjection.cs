@@ -52,6 +52,13 @@ public static class DependencyInjection
         services.AddScoped<NutritionGuidanceService>();
         services.AddScoped<SurveyReadinessService>();
         services.Configure<PremiumPaymentOptions>(configuration.GetSection("Payment"));
+        services.Configure<TingoSheetOptions>(configuration.GetSection("TingoSheet"));
+        services.AddHttpClient<ITingoSheetOrderReview, TingoSheetOrderReview>(client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(12);
+            client.MaxResponseContentBufferSize = 1_048_576;
+        }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+            .RemoveAllLoggers();
         services.AddScoped<IPremiumPaymentProvider, LocalSandboxPaymentProvider>();
         services.AddScoped<PremiumPaymentService>();
         return services;

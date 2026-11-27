@@ -27,6 +27,8 @@ internal static class PremiumPlanningModel
             e.Property(x => x.Currency).HasMaxLength(3);
             e.Property(x => x.ProviderOrderReference).HasMaxLength(120);
             e.Property(x => x.TransactionReference).HasMaxLength(120);
+            e.Property(x => x.ReceivingAccount).HasMaxLength(40);
+            e.Property(x => x.ReceivingName).HasMaxLength(120);
             e.Property(x => x.CheckoutUrl).HasMaxLength(2048);
             e.HasIndex(x => new { x.Provider, x.ProviderOrderReference }).IsUnique();
             e.HasIndex(x => new { x.Provider, x.TransactionReference }).IsUnique();

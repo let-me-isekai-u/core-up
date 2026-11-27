@@ -896,7 +896,7 @@ namespace CoreUp.Infrastructure.Persistence.Migrations
                         {
                             t.HasCheckConstraint("CK_premium_dates", "\"ExpiresAt\" IS NULL OR \"ExpiresAt\" > \"GrantedAt\"");
 
-                            t.HasCheckConstraint("CK_premium_source", "\"Source\" IN ('AdminDemoGrant', 'SandboxBankTransfer')");
+                            t.HasCheckConstraint("CK_premium_source", "\"Source\" IN ('AdminDemoGrant', 'SandboxBankTransfer', 'BankTransfer')");
 
                             t.HasCheckConstraint("CK_premium_state", "(\"Status\" = 'Active' AND \"RevokedAt\" IS NULL AND \"RevokedByAdminId\" IS NULL) OR (\"Status\" = 'Revoked' AND \"RevokedAt\" IS NOT NULL AND \"RevocationReason\" IS NOT NULL AND length(\"RevocationReason\") > 0)");
                         });
@@ -940,6 +940,14 @@ namespace CoreUp.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(32)");
 
                     b.Property<string>("ProviderOrderReference")
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.Property<string>("ReceivingAccount")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<string>("ReceivingName")
                         .HasMaxLength(120)
                         .HasColumnType("character varying(120)");
 

@@ -2,7 +2,7 @@ namespace CoreUp.Domain;
 
 public enum ApplicationRole { User, Admin }
 public enum PremiumStatus { Active, Revoked }
-public enum PremiumSource { AdminDemoGrant, SandboxBankTransfer }
+public enum PremiumSource { AdminDemoGrant, SandboxBankTransfer, BankTransfer }
 
 public sealed class UserExternalLogin
 {

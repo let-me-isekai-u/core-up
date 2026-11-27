@@ -14,6 +14,9 @@ Future<void> _loadHomeData(BuildContext context) async {
     workout.loadProgress(),
     readiness.load(),
   ]);
+  if (context.mounted && entitlement.hasPremium) {
+    await context.read<PremiumProvider>().loadCoachSchedule();
+  }
 }
 
 /// Home-first assistant: today's Core session, rest/recovery and eating notes,
@@ -61,10 +64,7 @@ class _HomeScreenState extends State<HomeScreen> {
       context.read<WorkoutProvider>().loadProgress(),
     ]);
     if (mounted && entitlement.hasPremium) {
-      await context.read<PremiumProvider>().loadCalendar(
-        period: CalendarPeriod.week,
-        date: DateTime.now(),
-      );
+      await context.read<PremiumProvider>().loadCoachSchedule();
     }
   }
 
