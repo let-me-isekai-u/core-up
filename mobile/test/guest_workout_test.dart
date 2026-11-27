@@ -82,7 +82,9 @@ void main() {
     await tester.scrollUntilVisible(start, 250);
     await tester.tap(start);
     await tester.pump();
-    expect(find.text('HIỆP 1 / ${first['targetSets']}'), findsOneWidget);
+    final setLabel = find.text('HIỆP 1 / ${first['targetSets']}');
+    await tester.scrollUntilVisible(setLabel, -200);
+    expect(setLabel, findsOneWidget);
     expect(find.text('${first['targetReps']} LẦN'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('HOÀN THÀNH HIỆP'), 250);
     expect(find.text('HOÀN THÀNH HIỆP'), findsOneWidget);

@@ -16,15 +16,17 @@ public sealed class WeightProgressService(IApplicationDbContext db)
     {
         var profile = await db.UserProfiles.SingleOrDefaultAsync(x => x.UserId == userId, ct)
             ?? throw new AppException(400, "Complete your profile before recording weight.");
+        var weight = ProfileService.RoundMeasurement(request.WeightKg)!.Value;
         var record = new WeightRecord
         {
             Id = Guid.NewGuid(), UserId = userId,
-            WeightKg = request.WeightKg, RecordedAt = DateTime.UtcNow
+            WeightKg = weight, RecordedAt = DateTime.UtcNow
         };
-        profile.WeightKg = request.WeightKg;
-        profile.Bmi = profile.HeightCm is decimal height ? BmiCalculator.Calculate(height, request.WeightKg) : null;
-        profile.BmiCategory = profile.Bmi is decimal bmi ? BmiCalculator.Classify(bmi) : null;
-        profile.UpdatedAt = DateTime.UtcNow;
+        var changed = profile.WeightKg != weight;
+        profile.WeightKg = weight;
+        profile.Bmi = BmiCalculator.FromProfileMeasurements(profile.HeightCm, weight);
+        profile.BmiCategory = BmiCalculator.ClassifyAdult(profile.Bmi, profile.DateOfBirth, DateOnly.FromDateTime(record.RecordedAt));
+        if (changed) await ProfileService.MarkMeasurementUpdateAsync(db, profile, record.RecordedAt, ct);
         db.WeightRecords.Add(record);
         await db.SaveChangesAsync(ct);
         return new WeightRecordResponse(record.Id, record.WeightKg, record.RecordedAt);

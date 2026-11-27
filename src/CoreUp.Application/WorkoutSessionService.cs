@@ -9,8 +9,8 @@ public sealed class WorkoutSessionService(IApplicationDbContext db, TimeProvider
 
     public async Task<WorkoutSessionResponse> StartAsync(Guid userId, StartWorkoutRequest request, CancellationToken ct)
     {
-        if (request.ScheduleDayId.HasValue)
-            await PremiumAccess.RequireAsync(db, userId, UtcNow, ct);
+        var entitlement = request.ScheduleDayId.HasValue
+            ? await PremiumAccess.RequireAsync(db, userId, UtcNow, ct) : null;
         if (request.RequestId is Guid requestId)
         {
             var previous = await Query().SingleOrDefaultAsync(x => x.UserId == userId && x.StartRequestId == requestId, ct);
@@ -40,6 +40,7 @@ public sealed class WorkoutSessionService(IApplicationDbContext db, TimeProvider
             var existing = await Query().SingleOrDefaultAsync(x => x.UserId == userId && x.ScheduleDayId == day.Id &&
                 x.Status != WorkoutSessionStatus.Cancelled, ct);
             if (existing is not null) return Map(existing);
+            await ScheduledTrainingFreshness.RequireAsync(db, userId, plan.Id, entitlement!.Revision, now, ct);
         }
         else if (request.ScheduleDayId.HasValue)
             throw new AppException(400, "Mã lịch chỉ áp dụng cho buổi tập Premium.");

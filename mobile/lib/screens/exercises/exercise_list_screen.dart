@@ -54,40 +54,52 @@ class _ExercisesScreenState extends State<ExercisesScreen> {
             ),
           ),
           const SizedBox(height: 12),
-          if (!context.watch<AuthProvider>().isGuest) SizedBox(
-            height: 38,
-            child: ListView(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              scrollDirection: Axis.horizontal,
-              children: ['Tất cả', 'Beginner', 'Intermediate', 'Advanced']
-                  .map(
-                    (value) => Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: FilterChip(
-                        label: Text(
-                          value == 'Tất cả' ? value : localizeValue(value),
+          if (!context.watch<AuthProvider>().isGuest)
+            SizedBox(
+              height: 38,
+              child: ListView(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                scrollDirection: Axis.horizontal,
+                children: ['Tất cả', 'Beginner', 'Intermediate', 'Advanced']
+                    .map(
+                      (value) => Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: FilterChip(
+                          label: Text(
+                            value == 'Tất cả' ? value : localizeValue(value),
+                          ),
+                          selected: _difficulty == value,
+                          onSelected: (_) =>
+                              setState(() => _difficulty = value),
                         ),
-                        selected: _difficulty == value,
-                        onSelected: (_) => setState(() => _difficulty = value),
                       ),
-                    ),
-                  )
-                  .toList(),
+                    )
+                    .toList(),
+              ),
             ),
-          ),
           Expanded(
             child: data.loading
                 ? const CoreUpChibiLoading(message: 'Đang tải bài tập...')
                 : data.error != null
-                ? Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
-                    Text(data.error!, textAlign: TextAlign.center),
-                    TextButton(onPressed: data.loadExercises, child: const Text('THỬ LẠI')),
-                  ]))
+                ? Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(data.error!, textAlign: TextAlign.center),
+                        TextButton(
+                          onPressed: data.loadExercises,
+                          child: const Text('THỬ LẠI'),
+                        ),
+                      ],
+                    ),
+                  )
                 : items.isEmpty
-                ? const Center(
+                ? Center(
                     child: Text(
                       'Không tìm thấy bài tập',
-                      style: TextStyle(color: muted),
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
                     ),
                   )
                 : ListView.separated(
@@ -97,7 +109,9 @@ class _ExercisesScreenState extends State<ExercisesScreen> {
                     itemBuilder: (_, index) => SurfaceCard(
                       child: ListTile(
                         contentPadding: EdgeInsets.zero,
-                        leading: ExerciseThumbnail(slug: items[index]['slug'].toString()),
+                        leading: ExerciseThumbnail(
+                          slug: items[index]['slug'].toString(),
+                        ),
                         title: Text(
                           items[index]['name'],
                           style: const TextStyle(fontWeight: FontWeight.bold),

@@ -103,7 +103,12 @@ class _EmailVerificationScreenState extends State<EmailVerificationScreen> {
                   ),
                 ),
                 if (_message != null)
-                  Text(_message!, style: const TextStyle(color: muted)),
+                  Text(
+                    _message!,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
                 PrimaryButton(
                   label: 'XÁC MINH',
                   onTap: () async {
@@ -306,7 +311,12 @@ class _PasswordRecoveryScreenState extends State<PasswordRecoveryScreen> {
                   ),
                 ),
                 if (_message != null)
-                  Text(_message!, style: const TextStyle(color: muted)),
+                  Text(
+                    _message!,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
                 PrimaryButton(
                   label: _step == 0
                       ? 'GỬI MÃ OTP'
@@ -484,7 +494,12 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
                   ),
                 ),
                 if (_message != null)
-                  Text(_message!, style: const TextStyle(color: muted)),
+                  Text(
+                    _message!,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
                 PrimaryButton(
                   label: 'ĐỔI MẬT KHẨU',
                   onTap: () async {

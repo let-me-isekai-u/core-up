@@ -12,7 +12,8 @@ const guestExercises = <Map<String, dynamic>>[
     "defaultReps": 10,
     "defaultDurationSeconds": null,
     "defaultRestSeconds": 60,
-    "instructions": "1. Nằm ngửa trên thảm, gối gập, bàn chân tựa sàn. 2. Thở ra chậm, nghiêng chậu nhẹ để lưng dưới phẳng về thảm, không ép mạnh. 3. Hít vào, nghiêng trở lại tạo khoảng cong nhỏ; một chu kỳ đi–về tính một lần. Làm 10 lần trong một hiệp. Không nhấc mông thành bridge, giật thân, ép biên độ hoặc nín thở. Giảm biên độ khi khó kiểm soát. Dụng cụ: thảm; gối đầu mỏng tùy chọn. Dừng nếu đau tăng, bụng phồng dạng chóp, són tiểu hoặc cảm giác nặng/sa vùng chậu; hỏi chuyên viên nếu triệu chứng kéo dài. Dừng khi đau, chóng mặt, khó thở, bụng phồng bất thường hoặc không giữ được tư thế. Không nín thở hay cố tập qua đau. Người có bệnh lý, chấn thương, mới phẫu thuật hoặc loãng xương cần hỏi chuyên viên y tế trước khi tập.",
+    "instructions":
+        "1. Nằm ngửa trên thảm, gối gập, bàn chân tựa sàn. 2. Thở ra chậm, nghiêng chậu nhẹ để lưng dưới phẳng về thảm, không ép mạnh. 3. Hít vào, nghiêng trở lại tạo khoảng cong nhỏ; một chu kỳ đi–về tính một lần. Làm 10 lần trong một hiệp. Không nhấc mông thành bridge, giật thân, ép biên độ hoặc nín thở. Giảm biên độ khi khó kiểm soát. Dụng cụ: thảm; gối đầu mỏng tùy chọn. Dừng nếu đau tăng, bụng phồng dạng chóp, són tiểu hoặc cảm giác nặng/sa vùng chậu; hỏi chuyên viên nếu triệu chứng kéo dài. Dừng khi đau, chóng mặt, khó thở, bụng phồng bất thường hoặc không giữ được tư thế. Không nín thở hay cố tập qua đau. Người có bệnh lý, chấn thương, mới phẫu thuật hoặc loãng xương cần hỏi chuyên viên y tế trước khi tập.",
   },
   {
     "id": "00000000-0000-0000-0000-000000000028",
@@ -25,7 +26,8 @@ const guestExercises = <Map<String, dynamic>>[
     "defaultReps": 10,
     "defaultDurationSeconds": null,
     "defaultRestSeconds": 60,
-    "instructions": "1. Nằm ngửa, gối gập, đặt chân trên thảm, tìm vị trí lưng trung tính. 2. Thở ra, siết nhẹ bụng và trượt một gót ra xa chậm. 3. Hít vào, kéo chân về, đổi chân. Một lần là một chân trượt đi rồi về; 10 lần tổng = 5 mỗi bên. Giữ chậu yên; giảm tầm trượt nếu lưng cong hoặc chậu xoay. Dụng cụ: thảm, gối đầu mỏng tùy chọn. Dừng khi đau, chóng mặt, khó thở, bụng phồng bất thường hoặc không giữ được tư thế. Không nín thở hay cố tập qua đau. Người có bệnh lý, chấn thương, mới phẫu thuật hoặc loãng xương cần hỏi chuyên viên y tế trước khi tập.",
+    "instructions":
+        "1. Nằm ngửa, gối gập, đặt chân trên thảm, tìm vị trí lưng trung tính. 2. Thở ra, siết nhẹ bụng và trượt một gót ra xa chậm. 3. Hít vào, kéo chân về, đổi chân. Một lần là một chân trượt đi rồi về; 10 lần tổng = 5 mỗi bên. Giữ chậu yên; giảm tầm trượt nếu lưng cong hoặc chậu xoay. Dụng cụ: thảm, gối đầu mỏng tùy chọn. Dừng khi đau, chóng mặt, khó thở, bụng phồng bất thường hoặc không giữ được tư thế. Không nín thở hay cố tập qua đau. Người có bệnh lý, chấn thương, mới phẫu thuật hoặc loãng xương cần hỏi chuyên viên y tế trước khi tập.",
   },
   {
     "id": "00000000-0000-0000-0000-000000000029",
@@ -38,7 +40,8 @@ const guestExercises = <Map<String, dynamic>>[
     "defaultReps": 10,
     "defaultDurationSeconds": null,
     "defaultRestSeconds": 60,
-    "instructions": "1. Nằm ngửa, hai gối gập, bàn chân gần nhau và luôn tựa thảm. 2. Thở ra, siết nhẹ bụng; mở chậm một gối sang bên trong tầm kiểm soát, giữ chậu và chân kia yên. 3. Hít vào, đưa gối về giữa và thả lỏng, rồi đổi bên. Một lượt mở–về một chân tính một lần; 10 lần tổng = 5 mỗi bên. Không xoay chậu, để bụng phồng, ép gối sát sàn hoặc nâng chân tabletop. Giảm tầm mở khi mất kiểm soát. Dụng cụ: thảm. Dừng nếu đau tăng, són tiểu, phồng bụng dạng chóp hoặc nặng/sa vùng chậu; hỏi chuyên viên khi cần. Dừng khi đau, chóng mặt, khó thở, bụng phồng bất thường hoặc không giữ được tư thế. Không nín thở hay cố tập qua đau. Người có bệnh lý, chấn thương, mới phẫu thuật hoặc loãng xương cần hỏi chuyên viên y tế trước khi tập.",
+    "instructions":
+        "1. Nằm ngửa, hai gối gập, bàn chân gần nhau và luôn tựa thảm. 2. Thở ra, siết nhẹ bụng; mở chậm một gối sang bên trong tầm kiểm soát, giữ chậu và chân kia yên. 3. Hít vào, đưa gối về giữa và thả lỏng, rồi đổi bên. Một lượt mở–về một chân tính một lần; 10 lần tổng = 5 mỗi bên. Không xoay chậu, để bụng phồng, ép gối sát sàn hoặc nâng chân tabletop. Giảm tầm mở khi mất kiểm soát. Dụng cụ: thảm. Dừng nếu đau tăng, són tiểu, phồng bụng dạng chóp hoặc nặng/sa vùng chậu; hỏi chuyên viên khi cần. Dừng khi đau, chóng mặt, khó thở, bụng phồng bất thường hoặc không giữ được tư thế. Không nín thở hay cố tập qua đau. Người có bệnh lý, chấn thương, mới phẫu thuật hoặc loãng xương cần hỏi chuyên viên y tế trước khi tập.",
   },
   {
     "id": "00000000-0000-0000-0000-000000000031",
@@ -51,7 +54,8 @@ const guestExercises = <Map<String, dynamic>>[
     "defaultReps": null,
     "defaultDurationSeconds": 10,
     "defaultRestSeconds": 60,
-    "instructions": "1. Nằm sấp, đặt khuỷu dưới vai, cẳng tay và gối trên thảm. 2. Siết nhẹ bụng, nâng thân, giữ đầu–vai–hông–gối thẳng. 3. Thở đều, giữ tối đa 10 giây rồi hạ nghỉ; 2 hiệp = 2 lần giữ. Không võng lưng, nhấc mông cao hoặc dồn vai gây đau. Dụng cụ: thảm, đệm gối tùy chọn. Nếu không kiểm soát được tư thế, dừng và chọn bài nằm ngửa. Dừng khi đau, chóng mặt, khó thở, bụng phồng bất thường hoặc không giữ được tư thế. Không nín thở hay cố tập qua đau. Người có bệnh lý, chấn thương, mới phẫu thuật hoặc loãng xương cần hỏi chuyên viên y tế trước khi tập.",
+    "instructions":
+        "1. Nằm sấp, đặt khuỷu dưới vai, cẳng tay và gối trên thảm. 2. Siết nhẹ bụng, nâng thân, giữ đầu–vai–hông–gối thẳng. 3. Thở đều, giữ tối đa 10 giây rồi hạ nghỉ; 2 hiệp = 2 lần giữ. Không võng lưng, nhấc mông cao hoặc dồn vai gây đau. Dụng cụ: thảm, đệm gối tùy chọn. Nếu không kiểm soát được tư thế, dừng và chọn bài nằm ngửa. Dừng khi đau, chóng mặt, khó thở, bụng phồng bất thường hoặc không giữ được tư thế. Không nín thở hay cố tập qua đau. Người có bệnh lý, chấn thương, mới phẫu thuật hoặc loãng xương cần hỏi chuyên viên y tế trước khi tập.",
   },
   {
     "id": "00000000-0000-0000-0000-000000000011",

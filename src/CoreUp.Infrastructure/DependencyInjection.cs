@@ -44,6 +44,7 @@ public static class DependencyInjection
         services.AddScoped<TrainingRecommendationService>();
         services.AddScoped<RecoveryScheduleService>();
         services.AddScoped<NutritionGuidanceService>();
+        services.AddScoped<SurveyReadinessService>();
         services.Configure<PremiumPaymentOptions>(configuration.GetSection("Payment"));
         services.AddScoped<IPremiumPaymentProvider, LocalSandboxPaymentProvider>();
         services.AddScoped<PremiumPaymentService>();

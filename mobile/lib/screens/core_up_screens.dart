@@ -5,20 +5,29 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../core/storage/local_storage_service.dart';
 import '../core/theme/app_colors.dart';
+import '../core/theme/app_theme.dart';
+import '../core/theme/app_tokens.dart';
+import '../models/premium/premium_models.dart';
+import '../providers/premium_provider.dart';
+import '../providers/readiness_provider.dart';
+import '../models/profile/readiness_models.dart';
+import '../models/workout/workout_report.dart';
+import '../widgets/art/coreup_art.dart';
 import '../core/utils/minimum_loading_duration.dart';
 import '../providers/auth_provider.dart';
 import '../providers/profile_provider.dart';
+import '../providers/theme_provider.dart';
 import '../providers/workout_provider.dart';
 import '../providers/entitlement_provider.dart';
 import '../services/ad_policy.dart';
+import '../services/workout_sounds.dart';
 import '../widgets/workout/exercise_visual.dart';
 import 'onboarding/onboarding_screen.dart';
-import '../services/premium_promotion_policy.dart';
-import 'premium/premium_paywall_screen.dart';
 
 part 'splash/splash_screen.dart';
 part 'auth/auth_screen.dart';
@@ -26,7 +35,7 @@ part 'auth/security_screens.dart';
 part 'profile/profile_setup_screen.dart';
 part 'profile/measurements_screen.dart';
 part 'home/app_shell.dart';
-part 'premium/premium_promotion_gate.dart';
+part 'premium/premium_paywall_screen.dart';
 part 'home/home_screen.dart';
 part 'exercises/exercise_list_screen.dart';
 part 'exercises/exercise_detail_screen.dart';
@@ -37,26 +46,53 @@ part 'workout/workout_completed_screen.dart';
 part 'progress/progress_screen.dart';
 part 'profile/profile_screen.dart';
 part 'profile/google_link_dialog.dart';
+part 'profile/theme_settings_screen.dart';
+part 'premium/premium_hub_screen.dart';
+part 'premium/check_in_screen.dart';
+part 'premium/proposal_screen.dart';
+part 'premium/calendar_screen.dart';
+part 'premium/nutrition_screen.dart';
+part 'premium/premium_ui.dart';
+part 'survey/survey_screen.dart';
+part 'survey/readiness_widgets.dart';
+part 'workout/workout_preview_screen.dart';
+part 'home/start_workout_hero.dart';
+part 'home/core_nav_bar.dart';
 part '../widgets/common/core_widgets.dart';
 part '../widgets/common/coreup_auth_feedback.dart';
 part '../widgets/common/coreup_chibi_loading.dart';
 
-const bg = AppColors.background;
-const surface = AppColors.surface;
-const blue = AppColors.primary;
-const muted = AppColors.textSecondary;
+class CoreUp extends StatefulWidget {
+  const CoreUp({super.key, this.themeProvider});
+  final ThemeProvider? themeProvider;
 
-class CoreUp extends StatelessWidget {
-  const CoreUp({super.key});
+  @override
+  State<CoreUp> createState() => _CoreUpState();
+}
+
+class _CoreUpState extends State<CoreUp> {
+  final _navigator = GlobalKey<NavigatorState>();
+  final localStorage = LocalStorageService();
+
+  void _returnToLogin() {
+    _navigator.currentState?.pushAndRemoveUntil(
+      fadeRoute(const AuthScreen(initialShowForm: true)),
+      (_) => false,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    final localStorage = LocalStorageService();
     return MultiProvider(
       providers: [
         Provider.value(value: localStorage),
-        Provider(create: (_) => PremiumPromotionPolicy(localStorage)),
-        ChangeNotifierProvider(create: (_) => AuthProvider(localStorage)),
+        ChangeNotifierProvider(
+          create: (_) => widget.themeProvider ?? ThemeProvider(localStorage),
+        ),
+        ChangeNotifierProvider(
+          create: (_) =>
+              AuthProvider(localStorage, onSessionExpired: _returnToLogin),
+        ),
         ChangeNotifierProxyProvider<AuthProvider, ProfileProvider>(
           create: (context) => ProfileProvider(context.read<AuthProvider>()),
           update: (_, auth, previous) {
@@ -66,7 +102,8 @@ class CoreUp extends StatelessWidget {
           },
         ),
         ChangeNotifierProxyProvider<AuthProvider, EntitlementProvider>(
-          create: (context) => EntitlementProvider(context.read<AuthProvider>()),
+          create: (context) =>
+              EntitlementProvider(context.read<AuthProvider>()),
           update: (_, auth, previous) {
             final provider = previous ?? EntitlementProvider(auth);
             provider.syncAccount();
@@ -74,57 +111,85 @@ class CoreUp extends StatelessWidget {
           },
           lazy: false,
         ),
+        ChangeNotifierProvider(
+          create: (_) => WorkoutSoundSettings()..load(),
+          lazy: false,
+        ),
+        ChangeNotifierProxyProvider<AuthProvider, ReadinessProvider>(
+          create: (context) => ReadinessProvider(context.read<AuthProvider>()),
+          update: (_, auth, previous) {
+            final provider = previous ?? ReadinessProvider(auth);
+            provider.syncAccount();
+            return provider;
+          },
+        ),
+        ChangeNotifierProxyProvider<AuthProvider, PremiumProvider>(
+          create: (context) => PremiumProvider(context.read<AuthProvider>()),
+          update: (_, auth, previous) {
+            final provider = previous ?? PremiumProvider(auth);
+            provider.syncAccount();
+            return provider;
+          },
+        ),
         ChangeNotifierProxyProvider<AuthProvider, WorkoutProvider>(
-          create: (context) => WorkoutProvider(context.read<AuthProvider>(),
-            adPolicy: AdPolicy(entitlement: context.read<EntitlementProvider>())),
+          create: (context) => WorkoutProvider(
+            context.read<AuthProvider>(),
+            adPolicy: AdPolicy(
+              entitlement: context.read<EntitlementProvider>(),
+            ),
+          ),
           update: (context, auth, previous) {
-            final provider = previous ?? WorkoutProvider(auth,
-              adPolicy: AdPolicy(entitlement: context.read<EntitlementProvider>()));
+            final provider =
+                previous ??
+                WorkoutProvider(
+                  auth,
+                  adPolicy: AdPolicy(
+                    entitlement: context.read<EntitlementProvider>(),
+                  ),
+                );
             provider.syncAccount();
             return provider;
           },
         ),
       ],
-      child: MaterialApp(
-        debugShowCheckedModeBanner: false,
-        title: 'CoreUp',
-        navigatorObservers: [exerciseVisualRouteObserver],
-        theme: ThemeData(
-          brightness: Brightness.dark,
-          scaffoldBackgroundColor: Colors.transparent,
-          canvasColor: Colors.transparent,
-          colorScheme: const ColorScheme.dark(primary: blue, surface: surface),
-          appBarTheme: const AppBarTheme(
-            backgroundColor: Colors.transparent,
-            elevation: 0,
-            scrolledUnderElevation: 0,
-            surfaceTintColor: Colors.transparent,
-          ),
-          inputDecorationTheme: const InputDecorationTheme(
-            filled: true,
-            fillColor: AppColors.surfaceElevated,
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.all(Radius.circular(16)),
-              borderSide: BorderSide.none,
+      child: Consumer<ThemeProvider>(
+        builder: (context, appearance, _) => MaterialApp(
+          navigatorKey: _navigator,
+          debugShowCheckedModeBanner: false,
+          title: 'CoreUp',
+          navigatorObservers: [exerciseVisualRouteObserver],
+          theme: AppTheme.light,
+          darkTheme: AppTheme.dark,
+          themeMode: appearance.mode,
+          builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
+            value: Theme.of(context).brightness == Brightness.dark
+                ? SystemUiOverlayStyle.light
+                : SystemUiOverlayStyle.dark,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                if (Theme.of(context).brightness == Brightness.dark) ...[
+                  Image.asset(
+                    'assets/splash_background.png',
+                    fit: BoxFit.cover,
+                  ),
+                  const ColoredBox(color: Color(0xe6070b12)),
+                ] else
+                  const DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [Color(0xfff8faff), Color(0xffedf3fc)],
+                      ),
+                    ),
+                  ),
+                if (child != null) child,
+              ],
             ),
           ),
-          chipTheme: const ChipThemeData(
-            selectedColor: blue,
-            checkmarkColor: Colors.white,
-            labelStyle: TextStyle(color: Colors.white),
-            side: BorderSide(color: Colors.white38),
-            shape: StadiumBorder(),
-          ),
+          home: const SplashScreen(),
         ),
-        builder: (_, child) => Stack(
-          fit: StackFit.expand,
-          children: [
-            Image.asset('assets/splash_background.png', fit: BoxFit.cover),
-            const ColoredBox(color: Color(0xe6070b12)),
-            if (child != null) child,
-          ],
-        ),
-        home: const SplashScreen(),
       ),
     );
   }

@@ -14,6 +14,7 @@ class ExerciseVisual extends StatefulWidget {
     this.playing = true,
   });
   final String slug;
+
   /// Supply an index for a still preview; null enables illustrative playback.
   final int? frame;
   final bool playing;
@@ -35,7 +36,8 @@ class _ExerciseVisualState extends State<ExerciseVisual>
   @override
   void initState() {
     super.initState();
-    _foreground = WidgetsBinding.instance.lifecycleState == null ||
+    _foreground =
+        WidgetsBinding.instance.lifecycleState == null ||
         WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
     WidgetsBinding.instance.addObserver(this);
     _controller = AnimationController(vsync: this)..addListener(_onTick);
@@ -49,14 +51,22 @@ class _ExerciseVisualState extends State<ExerciseVisual>
 
   void _syncPlayback() {
     final artwork = _artwork;
-    final enabled = artwork != null && artwork.frames.length > 1 &&
-        widget.frame == null && widget.playing && _visible && _foreground &&
-        TickerMode.of(context) && !MediaQuery.disableAnimationsOf(context);
+    final enabled =
+        artwork != null &&
+        artwork.frames.length > 1 &&
+        widget.frame == null &&
+        widget.playing &&
+        _visible &&
+        _foreground &&
+        TickerMode.of(context) &&
+        !MediaQuery.disableAnimationsOf(context);
     if (!enabled) {
       _controller.stop();
     } else if (!_controller.isAnimating) {
       // Demonstration cadence only; never controls reps, workout or rest clocks.
-      _controller.duration = Duration(milliseconds: 750 * artwork.sequence.length);
+      _controller.duration = Duration(
+        milliseconds: 750 * artwork.sequence.length,
+      );
       _controller.repeat();
     }
   }
@@ -114,13 +124,19 @@ class _ExerciseVisualState extends State<ExerciseVisual>
   @override
   Widget build(BuildContext context) {
     final artwork = _artwork;
-    final path = artwork == null || artwork.frames.isEmpty ? null
-        : artwork.frames[(widget.frame ?? artwork.sequence[_step % artwork.sequence.length]) % artwork.frames.length];
+    final path = artwork == null || artwork.frames.isEmpty
+        ? null
+        : artwork.frames[(widget.frame ??
+                  artwork.sequence[_step % artwork.sequence.length]) %
+              artwork.frames.length];
     final placeholder = Column(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        Icon(Icons.accessibility_new_rounded, size: 64,
-            color: Theme.of(context).colorScheme.primary),
+        Icon(
+          Icons.accessibility_new_rounded,
+          size: 64,
+          color: Theme.of(context).colorScheme.primary,
+        ),
         const SizedBox(height: 8),
         const Text('Hình minh họa đang được chuẩn bị'),
       ],
@@ -132,15 +148,25 @@ class _ExerciseVisualState extends State<ExerciseVisual>
         color: Theme.of(context).colorScheme.surface,
         borderRadius: BorderRadius.circular(24),
       ),
-      child: path == null ? placeholder : Semantics(
-        label: 'Minh họa tư thế. Thực hiện theo hướng dẫn, tự đếm số lần.',
-        image: true,
-        // A fixed frame size and gapless playback avoid flashes during decoding.
-        // AssetImage uses Flutter's shared image cache for repeated frames.
-        child: Image.asset(path, key: ValueKey(widget.slug), width: 220, height: 220,
-          fit: BoxFit.contain, gaplessPlayback: true, excludeFromSemantics: true,
-          errorBuilder: (_, __, ___) => placeholder),
-      ),
+      child: path == null
+          ? placeholder
+          : Semantics(
+              label:
+                  'Minh họa tư thế. Thực hiện theo hướng dẫn, tự đếm số lần.',
+              image: true,
+              // A fixed frame size and gapless playback avoid flashes during decoding.
+              // AssetImage uses Flutter's shared image cache for repeated frames.
+              child: Image.asset(
+                path,
+                key: ValueKey(widget.slug),
+                width: 220,
+                height: 220,
+                fit: BoxFit.contain,
+                gaplessPlayback: true,
+                excludeFromSemantics: true,
+                errorBuilder: (_, __, ___) => placeholder,
+              ),
+            ),
     );
   }
 }
@@ -153,10 +179,13 @@ class ExerciseThumbnail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final artwork = coreArtwork[slug];
-    final path = artwork == null || artwork.frames.isEmpty ? null
+    final path = artwork == null || artwork.frames.isEmpty
+        ? null
         : artwork.frames[artwork.isStatic ? 0 : 1];
-    final fallback = Icon(Icons.accessibility_new_rounded,
-        color: Theme.of(context).colorScheme.primary);
+    final fallback = Icon(
+      Icons.accessibility_new_rounded,
+      color: Theme.of(context).colorScheme.primary,
+    );
     return SizedBox(
       width: 80,
       height: 64,
@@ -165,9 +194,15 @@ class ExerciseThumbnail extends StatelessWidget {
           color: Theme.of(context).colorScheme.surface,
           borderRadius: BorderRadius.circular(12),
         ),
-        child: path == null ? fallback : Image.asset(path,
-          key: ValueKey(slug), fit: BoxFit.contain, excludeFromSemantics: true,
-          errorBuilder: (_, __, ___) => fallback),
+        child: path == null
+            ? fallback
+            : Image.asset(
+                path,
+                key: ValueKey(slug),
+                fit: BoxFit.contain,
+                excludeFromSemantics: true,
+                errorBuilder: (_, __, ___) => fallback,
+              ),
       ),
     );
   }

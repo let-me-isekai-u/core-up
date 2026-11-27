@@ -14,5 +14,7 @@ internal static class MappingExtensions
         value.Id, value.FullName, value.DateOfBirth, value.Gender,
         value.HeightCm, value.WeightKg, value.TargetWeightKg,
         value.FitnessLevel, value.Goal, value.TrainingDaysPerWeek,
-        value.PreferredWorkoutDurationMinutes, value.Bmi, value.BmiCategory, plan, FitnessAssessmentScoring.FromProfile(value));
+        value.PreferredWorkoutDurationMinutes, BmiCalculator.FromProfileMeasurements(value.HeightCm, value.WeightKg, 1),
+        BmiCalculator.ClassifyAdult(BmiCalculator.FromProfileMeasurements(value.HeightCm, value.WeightKg),
+            value.DateOfBirth, DateOnly.FromDateTime(DateTime.UtcNow)), plan, FitnessAssessmentScoring.FromProfile(value));
 }

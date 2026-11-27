@@ -15,6 +15,8 @@ class EntitlementProvider extends ChangeNotifier implements PremiumEntitlement {
   String? source;
   String? error;
 
+  DateTime? get expiresAt => _expiresAt;
+
   @override
   bool get isKnown => loaded && !loading && _owner == auth.token;
 

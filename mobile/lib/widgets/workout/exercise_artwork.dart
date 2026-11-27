@@ -9,33 +9,23 @@ class ExerciseArtwork {
 
 const coreArtwork = <String, ExerciseArtwork>{
   'plank': ExerciseArtwork(
-    frames: [
-      'assets/exercises/plank/static.png',
-    ],
+    frames: ['assets/exercises/plank/static.png'],
     sequence: [0],
   ),
   'side-plank': ExerciseArtwork(
-    frames: [
-      'assets/exercises/side-plank/static.png',
-    ],
+    frames: ['assets/exercises/side-plank/static.png'],
     sequence: [0],
   ),
   'modified-knee-plank': ExerciseArtwork(
-    frames: [
-      'assets/exercises/modified-knee-plank/static.png',
-    ],
+    frames: ['assets/exercises/modified-knee-plank/static.png'],
     sequence: [0],
   ),
   'modified-side-plank': ExerciseArtwork(
-    frames: [
-      'assets/exercises/modified-side-plank/static.png',
-    ],
+    frames: ['assets/exercises/modified-side-plank/static.png'],
     sequence: [0],
   ),
   'hollow-body-hold': ExerciseArtwork(
-    frames: [
-      'assets/exercises/hollow-body-hold/static.png',
-    ],
+    frames: ['assets/exercises/hollow-body-hold/static.png'],
     sequence: [0],
   ),
   'bird-dog': ExerciseArtwork(

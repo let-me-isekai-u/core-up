@@ -17,7 +17,8 @@ using Microsoft.OpenApi;
 EnvFile.Load();
 
 var seedDemo = args is ["--seed-demo"];
-var builder = WebApplication.CreateBuilder(seedDemo ? [] : args);
+var resetDemo = args is ["--reset-demo"];
+var builder = WebApplication.CreateBuilder(seedDemo || resetDemo ? [] : args);
 builder.Logging.ClearProviders();
 builder.Logging.AddConsole();
 
@@ -111,6 +112,11 @@ var app = builder.Build();
 if (seedDemo)
 {
     await DemoAccountSetup.RunAsync(app, CancellationToken.None);
+    return;
+}
+if (resetDemo)
+{
+    await DemoAccountReset.RunAsync(app, CancellationToken.None);
     return;
 }
 app.UseMiddleware<ApiExceptionMiddleware>();

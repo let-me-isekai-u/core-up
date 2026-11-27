@@ -1,7 +1,10 @@
 part of '../core_up_screens.dart';
 
 class ProgressScreen extends StatefulWidget {
-  const ProgressScreen({super.key});
+  const ProgressScreen({super.key, this.initialDataLoaded = false});
+
+  final bool initialDataLoaded;
+
   @override
   State<ProgressScreen> createState() => _ProgressScreenState();
 }
@@ -14,14 +17,22 @@ class _ProgressScreenState extends State<ProgressScreen> {
   @override
   void initState() {
     super.initState();
+    if (widget.initialDataLoaded &&
+        context.read<WorkoutProvider>().progress != null) {
+      _loading = false;
+      return;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && context.read<AuthProvider>().isAuthenticated) _loadProgress();
+      if (mounted && context.read<AuthProvider>().isAuthenticated)
+        _loadProgress();
     });
   }
 
   Future<void> _loadProgress() async {
     setState(() => _loading = true);
-    final loaded = await withMinimumLoading(context.read<WorkoutProvider>().loadProgress);
+    final loaded = await withMinimumLoading(
+      context.read<WorkoutProvider>().loadProgress,
+    );
     if (!mounted) return;
     setState(() {
       _loading = false;
@@ -36,17 +47,16 @@ class _ProgressScreenState extends State<ProgressScreen> {
         child: ListView(
           padding: const EdgeInsets.all(20),
           children: [
-            const Text(
-              'TIẾN ĐỘ',
-              style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800),
-            ),
-            const SizedBox(height: 24),
+            const ScreenHeader('Tiến độ'),
             SurfaceCard(
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 24),
                 child: Column(
                   children: [
-                    const Icon(Icons.insights_rounded, size: 58, color: blue),
+                    const CoreUpIllustration(
+                      CoreIllustration.progress,
+                      size: 150,
+                    ),
                     const SizedBox(height: 18),
                     const Text(
                       'Theo dõi sự thay đổi của bạn',
@@ -71,10 +81,13 @@ class _ProgressScreenState extends State<ProgressScreen> {
                       onTap: () => openLogin(context),
                     ),
                     const SizedBox(height: 12),
-                    const Text(
+                    Text(
                       'Bạn vẫn có thể tiếp tục tập nhanh mà không cần tài khoản.',
                       textAlign: TextAlign.center,
-                      style: TextStyle(color: muted, fontSize: 12),
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        fontSize: 12,
+                      ),
                     ),
                   ],
                 ),
@@ -92,7 +105,13 @@ class _ProgressScreenState extends State<ProgressScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Text('Không tải được tiến độ.'),
+            const CoreUpIllustration(CoreIllustration.offline, size: 140),
+            const SizedBox(height: 12),
+            const Text(
+              'Không tải được tiến độ.',
+              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 4),
             TextButton(onPressed: _loadProgress, child: const Text('Thử lại')),
           ],
         ),
@@ -103,11 +122,10 @@ class _ProgressScreenState extends State<ProgressScreen> {
       child: ListView(
         padding: const EdgeInsets.all(20),
         children: [
-          const Text(
-            'TIẾN ĐỘ',
-            style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800),
+          const ScreenHeader(
+            'Tiến độ',
+            subtitle: 'Lịch sử buổi tập và cân nặng của bạn',
           ),
-          const SizedBox(height: 20),
           SegmentedButton<int>(
             segments: const [
               ButtonSegment(value: 0, label: Text('Tập luyện')),
@@ -132,15 +150,27 @@ class _ProgressScreenState extends State<ProgressScreen> {
               ],
             ),
             const SizedBox(height: 12),
-            Row(children: [
-              StatCard('TỔNG PHÚT BUỔI TẬP', (data.progress?['totalElapsedSessionMinutes'] ?? data.progress?['totalTrainingMinutes'] ?? 0).toString()),
-              const SizedBox(width: 10),
-              StatCard('CHUỖI NGÀY', (data.progress?['currentStreakDays'] ?? 0).toString()),
-            ]),
+            Row(
+              children: [
+                StatCard(
+                  'TỔNG PHÚT BUỔI TẬP',
+                  (data.progress?['totalElapsedSessionMinutes'] ??
+                          data.progress?['totalTrainingMinutes'] ??
+                          0)
+                      .toString(),
+                ),
+                const SizedBox(width: 10),
+                StatCard(
+                  'CHUỖI NGÀY',
+                  (data.progress?['currentStreakDays'] ?? 0).toString(),
+                ),
+              ],
+            ),
             const SizedBox(height: 20),
             const SectionLabel('HOẠT ĐỘNG GẦN ĐÂY'),
             if (data.history.isEmpty)
               const EmptyState(
+                art: CoreIllustration.empty,
                 icon: Icons.event_available_rounded,
                 title: 'Chưa có đủ dữ liệu',
                 message:
@@ -153,7 +183,9 @@ class _ProgressScreenState extends State<ProgressScreen> {
                     contentPadding: EdgeInsets.zero,
                     title: Text(s['workoutName'] ?? 'Buổi tập'),
                     subtitle: Text(
-                      formatVietnameseDate(DateTime.parse(s['startedAt'])),
+                      formatVietnameseDate(
+                        DateTime.parse(s['startedAt']).toLocal(),
+                      ),
                     ),
                     trailing: Text(formatDuration(s['durationSeconds'] ?? 0)),
                   ),
@@ -164,10 +196,10 @@ class _ProgressScreenState extends State<ProgressScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
+                  Text(
                     'CÂN NẶNG HIỆN TẠI',
                     style: TextStyle(
-                      color: muted,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
                     ),
@@ -195,7 +227,7 @@ class _ProgressScreenState extends State<ProgressScreen> {
                 TextButton(
                   onPressed: () => showModalBottomSheet(
                     context: context,
-                    backgroundColor: surface,
+                    backgroundColor: Theme.of(context).colorScheme.surface,
                     builder: (_) => WeightSheet(provider: data),
                   ),
                   child: const Text('THÊM CÂN NẶNG'),
@@ -203,11 +235,13 @@ class _ProgressScreenState extends State<ProgressScreen> {
               ],
             ),
             if (data.weights.isEmpty)
-              const Padding(
+              Padding(
                 padding: EdgeInsets.all(20),
                 child: Text(
                   'Chưa có dữ liệu cân nặng',
-                  style: TextStyle(color: muted),
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
                 ),
               )
             else
@@ -270,17 +304,31 @@ class _WeightSheetState extends State<WeightSheet> {
                 decoration: const InputDecoration(labelText: 'Cân nặng (kg)'),
               ),
               const SizedBox(height: 16),
-              if (_error != null) Text(_error!, style: const TextStyle(color: Colors.redAccent)),
+              if (_error != null)
+                Text(
+                  _error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
               PrimaryButton(
                 label: 'LƯU',
                 onTap: () async {
                   if (_saving) return;
-                  final validation = _measurementError(controller.text, 30, 300);
+                  final validation = _measurementError(
+                    controller.text,
+                    30,
+                    300,
+                  );
                   if (controller.text.trim().isEmpty || validation != null) {
-                    setState(() => _error = validation ?? 'Nhập cân nặng hoặc chọn Để sau.');
+                    setState(
+                      () => _error =
+                          validation ?? 'Nhập cân nặng hoặc chọn Để sau.',
+                    );
                     return;
                   }
-                  setState(() { _saving = true; _error = null; });
+                  setState(() {
+                    _saving = true;
+                    _error = null;
+                  });
                   final saved = await withMinimumLoading(
                     () => widget.provider.weight(
                       _optionalNumber(controller.text)!,
@@ -289,14 +337,20 @@ class _WeightSheetState extends State<WeightSheet> {
                   if (!mounted) return;
                   setState(() => _saving = false);
                   if (saved) {
-                    await context.read<ProfileProvider>().load();
+                    await Future.wait([
+                      context.read<ProfileProvider>().load(),
+                      context.read<ReadinessProvider>().load(),
+                    ]);
                     if (mounted) Navigator.of(context).pop();
                   } else {
                     setState(() => _error = widget.provider.error);
                   }
                 },
               ),
-              TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('ĐỂ SAU')),
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: const Text('ĐỂ SAU'),
+              ),
             ],
           ),
         );

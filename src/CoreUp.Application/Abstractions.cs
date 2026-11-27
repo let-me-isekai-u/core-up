@@ -8,6 +8,8 @@ public interface IApplicationDbContext
     DbSet<User> Users { get; }
     DbSet<PremiumEntitlement> PremiumEntitlements { get; }
     DbSet<WeeklyCheckIn> WeeklyCheckIns { get; }
+    DbSet<TrainingProposal> TrainingProposals { get; }
+    DbSet<SurveyDraft> SurveyDrafts { get; }
     DbSet<CoreCalendarDay> CoreCalendarDays { get; }
     DbSet<EmailChallenge> EmailChallenges { get; }
     DbSet<UserProfile> UserProfiles { get; }

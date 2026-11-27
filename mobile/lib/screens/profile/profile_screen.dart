@@ -11,25 +11,27 @@ class _ProfileScreenState extends State<ProfileScreen> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (context.read<AuthProvider>().isAuthenticated) {
-        context.read<ProfileProvider>().load();
+      if (mounted && context.read<AuthProvider>().isAuthenticated) {
+        final profile = context.read<ProfileProvider>();
+        if (!profile.loading &&
+            profile.data == null &&
+            !profile.missing &&
+            profile.error == null) {
+          profile.load();
+        }
       }
     });
   }
 
   @override
   Widget build(BuildContext context) {
-    final guest = context.watch<AuthProvider>().isGuest;
+    final signedIn = context.watch<AuthProvider>().isAuthenticated;
     return SafeArea(
       child: ListView(
         padding: const EdgeInsets.all(20),
         children: [
-          const Text(
-            'HỒ SƠ',
-            style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800),
-          ),
-          const SizedBox(height: 22),
-          if (guest) ..._guest(context) else ..._authenticated(context),
+          const ScreenHeader('Hồ sơ'),
+          if (signedIn) ..._authenticated(context) else ..._guest(context),
         ],
       ),
     );
@@ -39,10 +41,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
     SurfaceCard(
       child: Column(
         children: [
-          const CircleAvatar(
+          CircleAvatar(
             radius: 32,
-            backgroundColor: AppColors.surfaceElevated,
-            child: Icon(Icons.person_outline_rounded, size: 34, color: blue),
+            backgroundColor: Theme.of(
+              context,
+            ).colorScheme.surfaceContainerHighest,
+            child: Icon(
+              Icons.person_outline_rounded,
+              size: 34,
+              color: Theme.of(context).colorScheme.primary,
+            ),
           ),
           const SizedBox(height: 14),
           const Text(
@@ -50,10 +58,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
             style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
           ),
           const SizedBox(height: 8),
-          const Text(
+          Text(
             'Tập nhanh thoải mái, không cần tạo tài khoản.',
             textAlign: TextAlign.center,
-            style: TextStyle(color: muted),
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
           ),
           const SizedBox(height: 18),
           PrimaryButton(label: 'ĐĂNG NHẬP', onTap: () => openLogin(context)),
@@ -74,21 +84,28 @@ class _ProfileScreenState extends State<ProfileScreen> {
     ),
     const SizedBox(height: 14),
     const SectionLabel('CÀI ĐẶT'),
-    const SurfaceCard(
+    SurfaceCard(
       child: Column(
         children: [
+          const _ThemeSettingsTile(),
+          const _WorkoutSoundTile(),
+          const Divider(),
           ListTile(
             contentPadding: EdgeInsets.zero,
-            leading: Icon(Icons.dark_mode_outlined),
-            title: Text('Chủ đề'),
-            trailing: Icon(Icons.chevron_right_rounded),
-          ),
-          Divider(),
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: Icon(Icons.info_outline_rounded),
-            title: Text('Giới thiệu'),
-            trailing: Icon(Icons.chevron_right_rounded),
+            leading: const Icon(Icons.info_outline_rounded),
+            title: const Text('Giới thiệu'),
+            trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: () => showAboutDialog(
+              context: context,
+              applicationName: 'Core-Up',
+              applicationIcon: const CoreUpAppLogo(size: 44),
+              children: const [
+                Text(
+                  'Ứng dụng tập Core cho người mới: giáo trình chuẩn theo mức, theo dõi tiến độ và lịch phục hồi. '
+                  'Tập Core không phải phương pháp giảm mỡ bụng tại chỗ và không thay thế tư vấn y tế.',
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -97,13 +114,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   List<Widget> _authenticated(BuildContext context) {
     final profile = context.watch<ProfileProvider>().data;
+    final entitlement = context.watch<EntitlementProvider>();
+    final premium = entitlement.hasPremium;
     return [
       SurfaceCard(
         child: Row(
           children: [
-            const CircleAvatar(
+            CircleAvatar(
               radius: 30,
-              backgroundColor: blue,
+              backgroundColor: Theme.of(context).colorScheme.primary,
               child: Icon(Icons.person_rounded, size: 30, color: Colors.white),
             ),
             const SizedBox(width: 14),
@@ -122,41 +141,62 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   ),
                   Text(
                     '${localizeValue((profile?['goal'] ?? '').toString())} • ${localizeValue((profile?['fitnessLevel'] ?? '').toString())}',
-                    style: const TextStyle(color: muted),
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
                   ),
                 ],
               ),
             ),
-            TextButton(onPressed: () => Navigator.of(context).push(fadeRoute(const ProfileSetupScreen(review: true))), child: const Text('Mức tập')),
+            TextButton(
+              onPressed: () => Navigator.of(context).push(
+                fadeRoute(const SurveyScreen(focus: SurveyFocus.assessment)),
+              ),
+              child: const Text('Mức tập'),
+            ),
           ],
         ),
       ),
       const SizedBox(height: 14),
       ListTile(
-        leading: const Icon(Icons.workspace_premium_outlined),
-        title: const Text('Khám phá Premium'),
-        subtitle: const Text('Giới thiệu quyền lợi và gói giá đề xuất'),
+        leading: const Icon(Icons.assignment_ind_outlined),
+        title: const Text('Hồ sơ luyện tập'),
+        subtitle: Text(switch (context
+            .watch<ReadinessProvider>()
+            .data
+            ?.actionableSections
+            .length) {
+          null => 'Khả năng tập, lịch rảnh, phục hồi và dinh dưỡng',
+          0 => 'Đã đủ thông tin · chạm để cập nhật',
+          final n => 'Còn $n mục cần bổ sung',
+        }),
         trailing: const Icon(Icons.chevron_right_rounded),
-        onTap: () => _openPremiumPromotion(context, manual: true),
+        onTap: () => openSurvey(context),
       ),
-      ListTile(title: const Text('Yêu cầu trải nghiệm Premium demo'), leading: const Icon(Icons.mark_email_read_outlined), onTap: () => Navigator.of(context).push(fadeRoute(const PremiumDemoRequestScreen()))),
+      if (premium || _canShowPremiumOffer(entitlement))
+        ListTile(
+          leading: Icon(
+            Icons.workspace_premium_outlined,
+            color: CoreStatusColors.of(context).premium,
+          ),
+          title: Text(premium ? 'Premium đang hoạt động' : 'Nâng cấp Premium'),
+          subtitle: Text(
+            premium
+                ? 'Mở lịch tập, check-in và dinh dưỡng'
+                : 'Xem quyền lợi và chương trình dùng thử',
+          ),
+          trailing: const Icon(Icons.chevron_right_rounded),
+          onTap: premium
+              ? () => ShellTabs.maybeOf(context)?.select(shellPremiumTab)
+              : () => openPaywall(context),
+        ),
       ListTile(
         leading: const Icon(Icons.link_rounded),
         title: const Text('Liên kết Google'),
         subtitle: const Text('Xác nhận mật khẩu Core-Up và Google cùng email'),
         onTap: () => _linkGoogleAccount(context),
       ),
-      const SectionLabel('CHỈ SỐ TÙY CHỌN'),
-      Row(
-        children: [
-          StatCard('BMI', profile?['bmi']?.toString() ?? 'Chưa cung cấp'),
-          const SizedBox(width: 10),
-          StatCard(
-            'CÂN NẶNG',
-            profile?['weightKg'] == null ? 'Chưa cung cấp' : '${profile!['weightKg']} kg',
-          ),
-        ],
-      ),
+      const BodyMeasurementsCard(),
       const SizedBox(height: 14),
       const SectionLabel('MỤC TIÊU'),
       SurfaceCard(
@@ -172,6 +212,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
       SurfaceCard(
         child: Column(
           children: [
+            const _ThemeSettingsTile(),
+            const _WorkoutSoundTile(),
+            const Divider(),
             ListTile(
               leading: const Icon(Icons.security_outlined),
               title: const Text('Bảo mật'),
@@ -191,18 +234,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
         ),
       ),
 
-      SurfaceCard(
-        child: ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: const Icon(Icons.manage_accounts_outlined),
-          title: const Text('Cập nhật số đo (tùy chọn)'),
-          subtitle: const Text('Mỗi tháng hoặc để sau; không đổi giáo trình'),
-          trailing: const Icon(Icons.chevron_right_rounded),
-          onTap: () => Navigator.of(context).push(fadeRoute(
-            profile == null ? const ProfileSetupScreen(review: true) : const MeasurementsScreen(),
-          )),
-        ),
-      ),
       TextButton.icon(
         onPressed: () async {
           await context.read<AuthProvider>().logout();
@@ -211,10 +242,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
             context,
           ).pushAndRemoveUntil(fadeRoute(const AuthScreen()), (_) => false);
         },
-        icon: const Icon(Icons.logout_rounded, color: Colors.redAccent),
-        label: const Text(
+        icon: Icon(
+          Icons.logout_rounded,
+          color: Theme.of(context).colorScheme.error,
+        ),
+        label: Text(
           'Đăng xuất',
-          style: TextStyle(color: Colors.redAccent),
+          style: TextStyle(color: Theme.of(context).colorScheme.error),
         ),
       ),
     ];
@@ -229,14 +263,35 @@ class BenefitLine extends StatelessWidget {
     padding: const EdgeInsets.symmetric(vertical: 7),
     child: Row(
       children: [
-        const Icon(
+        Icon(
           Icons.check_circle_rounded,
           size: 20,
-          color: AppColors.accent,
+          color: Theme.of(context).colorScheme.secondary,
         ),
         const SizedBox(width: 10),
         Text(text),
       ],
     ),
   );
+}
+
+/// Device-only setting; defaults on and still follows silent mode/volume.
+class _WorkoutSoundTile extends StatelessWidget {
+  const _WorkoutSoundTile();
+  @override
+  Widget build(BuildContext context) {
+    // Nullable lookup: screens pumped without the app-level provider still build.
+    final settings = context.watch<WorkoutSoundSettings?>();
+    if (settings == null) return const SizedBox.shrink();
+    return SwitchListTile(
+      contentPadding: EdgeInsets.zero,
+      secondary: const Icon(Icons.volume_up_outlined),
+      title: const Text('Âm thanh tập luyện'),
+      subtitle: const Text(
+        'Báo khi bắt đầu buổi và hoàn thành hiệp. Theo chế độ im lặng và âm lượng máy.',
+      ),
+      value: settings.enabled,
+      onChanged: settings.setEnabled,
+    );
+  }
 }

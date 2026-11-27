@@ -50,31 +50,42 @@ class _SimulatedAdState extends State<SimulatedAd> {
     }
     if (premium) return const SizedBox.shrink();
     return Scaffold(
-    backgroundColor: surface,
-    body: SafeArea(
-      child: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const Text('Quảng cáo mô phỏng', style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 24),
-              const Icon(Icons.campaign_outlined, size: 80, color: blue),
-              const SizedBox(height: 24),
-              const Text('Nội dung quảng cáo mẫu của Core-Up'),
-              const SizedBox(height: 16),
-              Text('Tự đóng sau ${15 - _seconds} giây'),
-              const SizedBox(height: 16),
-              FilledButton(
-                onPressed: _seconds >= 5 && !widget.paused ? _close : null,
-                child: Text(_seconds < 5 ? 'Đóng sau ${5 - _seconds} giây' : 'ĐÓNG QUẢNG CÁO'),
-              ),
-            ],
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      body: SafeArea(
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Text(
+                  'Quảng cáo mô phỏng',
+                  style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 24),
+                Icon(
+                  Icons.campaign_outlined,
+                  size: 80,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
+                const SizedBox(height: 24),
+                const Text('Nội dung quảng cáo mẫu của Core-Up'),
+                const SizedBox(height: 16),
+                Text('Tự đóng sau ${15 - _seconds} giây'),
+                const SizedBox(height: 16),
+                FilledButton(
+                  onPressed: _seconds >= 5 && !widget.paused ? _close : null,
+                  child: Text(
+                    _seconds < 5
+                        ? 'Đóng sau ${5 - _seconds} giây'
+                        : 'ĐÓNG QUẢNG CÁO',
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
-    ),
-  );
+    );
   }
 }

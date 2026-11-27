@@ -55,19 +55,31 @@ public sealed class NutritionGuidanceService(CoreUpDbContext db, TimeProvider cl
         var now = clock.GetUtcNow().UtcDateTime;
         await PremiumAccess.RequireAsync(db, userId, now, ct);
         var zone = CoreLocalCalendar.Zone(request.TimeZoneId);
+        Validate(request);
+        if (await db.SurveyDrafts.AnyAsync(x => x.UserId == userId && x.Section == SurveySection.Nutrition &&
+            x.Consent == SurveyConsent.Declined, ct))
+            return Reply("InsufficientData", null, null, [], ["nutritionConsent"], []);
+        var profile = await db.UserProfiles.AsNoTracking().SingleOrDefaultAsync(x => x.UserId == userId, ct);
+        return Evaluate(request, profile, CoreLocalCalendar.LocalDate(now, zone));
+    }
+
+    internal static void Validate(NutritionGuidanceRequest request)
+    {
         if (!Validator.TryValidateObject(request, new(request), null, true) ||
             !ValidEnum(request.Screening) || !ValidEnum(request.EquationBranch) || !ValidEnum(request.ActivityBeyondCore) ||
             !ValidEnum(request.Preference) || !ValidEnum(request.Goal) ||
             request.AvoidedFoods?.Any(x => string.IsNullOrWhiteSpace(x) || x.Length > 80) == true)
             throw new AppException(400, "Kiểm tra đơn vị cm, kg và các trường dinh dưỡng.");
+    }
+
+    internal static NutritionGuidanceResponse Evaluate(NutritionGuidanceRequest request, UserProfile? profile, DateOnly today)
+    {
         if (request.ConsentVersion != ConsentVersion)
             return Reply("InsufficientData", null, null, [], ["nutritionConsent"], []);
         if (request.Screening != NutritionScreening.NoListedFlags)
             return Reply("NeedsProfessionalReview", null, null, [], request.Screening is null or NutritionScreening.Unsure ? ["screening"] : [],
                 ["Hãy trao đổi với chuyên viên phù hợp về hướng dẫn dinh dưỡng cá nhân."]);
 
-        var profile = await db.UserProfiles.AsNoTracking().SingleOrDefaultAsync(x => x.UserId == userId, ct);
-        var today = CoreLocalCalendar.LocalDate(now, zone);
         int? age = request.AgeYears;
         if (age is null && profile?.DateOfBirth is DateOnly birthDate && birthDate <= today)
         {

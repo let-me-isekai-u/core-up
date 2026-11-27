@@ -62,9 +62,11 @@ class _AuthScreenState extends State<AuthScreen> {
                 ),
               ),
               const SizedBox(height: 8),
-              const Text(
+              Text(
                 'Tập luyện thông minh. Khỏe mạnh hơn mỗi ngày.',
-                style: TextStyle(color: muted),
+                style: TextStyle(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
               ),
               const SizedBox(height: 28),
               OutlinedButton.icon(
@@ -93,8 +95,8 @@ class _AuthScreenState extends State<AuthScreen> {
                 ),
               const SizedBox(height: 12),
               AnimatedSwitcher(
-                duration: const Duration(milliseconds: 480),
-                reverseDuration: const Duration(milliseconds: 360),
+                duration: motion(context, 480),
+                reverseDuration: motion(context, 360),
                 switchInCurve: Curves.easeOutQuart,
                 switchOutCurve: Curves.easeInOutCubic,
                 transitionBuilder: (child, animation) => FadeTransition(
@@ -189,10 +191,13 @@ class _AuthChoices extends StatelessWidget {
     children: [
       PrimaryButton(label: 'TIẾP TỤC KHÔNG ĐĂNG NHẬP', onTap: onGuest),
       const SizedBox(height: 16),
-      const Text(
+      Text(
         'Đăng nhập để tập theo cấp độ, lưu lịch sử và theo dõi tiến độ.',
         textAlign: TextAlign.center,
-        style: TextStyle(color: muted, height: 1.4),
+        style: TextStyle(
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+          height: 1.4,
+        ),
       ),
       const SizedBox(height: 16),
       OutlinedButton.icon(
@@ -201,8 +206,8 @@ class _AuthChoices extends StatelessWidget {
         label: const Text('ĐĂNG NHẬP'),
         style: OutlinedButton.styleFrom(
           minimumSize: const Size.fromHeight(52),
-          foregroundColor: Colors.white,
-          side: const BorderSide(color: AppColors.accent),
+          foregroundColor: Theme.of(context).colorScheme.onSurface,
+          side: BorderSide(color: Theme.of(context).colorScheme.secondary),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(16),
           ),
@@ -212,7 +217,12 @@ class _AuthChoices extends StatelessWidget {
       Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          const Text('Chưa có tài khoản?', style: TextStyle(color: muted)),
+          Text(
+            'Chưa có tài khoản?',
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
           TextButton(onPressed: onRegister, child: const Text('Đăng ký')),
         ],
       ),
@@ -330,7 +340,10 @@ class _AuthForm extends StatelessWidget {
       if (error != null)
         Padding(
           padding: const EdgeInsets.only(top: 12),
-          child: Text(error!, style: const TextStyle(color: Colors.redAccent)),
+          child: Text(
+            error!,
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
         ),
       const SizedBox(height: 20),
       PrimaryButton(

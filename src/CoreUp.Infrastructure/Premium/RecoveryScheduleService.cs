@@ -78,7 +78,7 @@ public sealed class RecoveryScheduleService(CoreUpDbContext db, TimeProvider clo
     {
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         var now = clock.GetUtcNow().UtcDateTime;
-        await PremiumAccess.RequireAsync(db, userId, now, ct);
+        var entitlement = await PremiumAccess.RequireAsync(db, userId, now, ct);
         var row = await db.CoreCalendarDays.SingleOrDefaultAsync(x => x.UserId == userId && x.Id == dayId && x.IsCurrent, ct)
             ?? throw new AppException(404, "Không tìm thấy ngày trong lịch.");
         if (row.Kind == CoreDayKind.Rescheduled && row.RescheduledTo == request.LocalDate) return;
@@ -86,6 +86,7 @@ public sealed class RecoveryScheduleService(CoreUpDbContext db, TimeProvider clo
         var today = CoreLocalCalendar.LocalDate(now, zone);
         if (row.Kind != CoreDayKind.Workout || row.LocalDate <= today || request.LocalDate <= today)
             throw new AppException(409, "Chỉ có thể dời buổi tập tương lai sang một ngày tương lai.");
+        await ScheduledTrainingFreshness.RequireAsync(db, userId, row.WorkoutPlanId, entitlement.Revision, now, ct);
         var target = await db.CoreCalendarDays.SingleOrDefaultAsync(x => x.UserId == userId && x.IsCurrent &&
             x.LocalDate == request.LocalDate && x.TimeZoneId == row.TimeZoneId && x.WorkoutPlanId == row.WorkoutPlanId, ct);
         if (target is null || target.Kind is not (CoreDayKind.Rest or CoreDayKind.Recovery))

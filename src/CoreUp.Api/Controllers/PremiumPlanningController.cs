@@ -19,6 +19,10 @@ public sealed class PremiumPlanningController(WeeklyCheckInService checkIns, Tra
     public async Task<ActionResult<IReadOnlyList<WeeklyCheckInResponse>>> CheckIns(CancellationToken ct) =>
         Ok(await checkIns.ListAsync(CurrentUserId, ct));
 
+    [HttpPut("check-ins/{id:guid}/complete-recovery")]
+    public async Task<ActionResult<WeeklyCheckInResponse>> CompleteRecovery(Guid id, CompleteCheckInRecoveryRequest request, CancellationToken ct) =>
+        Ok(await checkIns.CompleteRecoveryAsync(CurrentUserId, id, request, ct));
+
     [HttpGet("check-ins/reminder")]
     public async Task<ActionResult<CheckInReminderResponse>> GetReminder(CancellationToken ct) =>
         Ok(await checkIns.GetReminderAsync(CurrentUserId, ct));
@@ -34,6 +38,10 @@ public sealed class PremiumPlanningController(WeeklyCheckInService checkIns, Tra
     [HttpGet("training/proposals/{id:guid}")]
     public async Task<ActionResult<TrainingProposalResponse>> GetProposal(Guid id, CancellationToken ct) =>
         Ok(await training.GetAsync(CurrentUserId, id, ct));
+
+    [HttpGet("training/proposals/resumable")]
+    public async Task<ActionResult<ResumableTrainingProposal>> ResumableProposal(CancellationToken ct) =>
+        Ok(await training.GetResumableAsync(CurrentUserId, ct));
 
     [HttpPost("training/proposals/{id:guid}/decision")]
     public async Task<ActionResult<TrainingProposalResponse>> Decide(Guid id, DecideProposalRequest request, CancellationToken ct) =>

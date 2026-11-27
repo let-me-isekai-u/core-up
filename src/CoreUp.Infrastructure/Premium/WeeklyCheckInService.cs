@@ -57,6 +57,27 @@ public sealed class WeeklyCheckInService(CoreUpDbContext db, TimeProvider clock)
             .OrderByDescending(x => x.RecordedAtUtc).Take(52).ToListAsync(ct)).Select(Map).ToArray();
     }
 
+    public async Task<WeeklyCheckInResponse> CompleteRecoveryAsync(Guid userId, Guid id, CompleteCheckInRecoveryRequest request, CancellationToken ct)
+    {
+        var now = clock.GetUtcNow().UtcDateTime;
+        await PremiumAccess.RequireAsync(db, userId, now, ct);
+        if (request.Recovery is not RecoveryRating recovery || !Enum.IsDefined(recovery) || request.PainOrLimitation is not bool pain)
+            throw new AppException(400, "Cần xác nhận phục hồi và tình trạng đau hoặc hạn chế.");
+        var owned = db.WeeklyCheckIns.AsNoTracking().Where(x => x.UserId == userId && x.Id == id);
+        var row = await owned.SingleOrDefaultAsync(ct) ?? throw new AppException(404, "Không tìm thấy check-in.");
+        if (row.Recovery == recovery && row.PainOrLimitation == pain) return Map(row);
+        var zone = CoreLocalCalendar.Zone(row.TimeZoneId);
+        if (row.WeekStart != CoreLocalCalendar.WeekStart(CoreLocalCalendar.LocalDate(now, zone)))
+            throw new AppException(409, "Chỉ có thể bổ sung câu trả lời còn trống của tuần hiện tại.");
+        await owned.Where(x => (x.Recovery == null || x.Recovery == recovery) &&
+            (x.PainOrLimitation == null || x.PainOrLimitation == pain))
+            .ExecuteUpdateAsync(update => update.SetProperty(x => x.Recovery, recovery).SetProperty(x => x.PainOrLimitation, pain), ct);
+        row = await owned.SingleAsync(ct);
+        if (row.Recovery != recovery || row.PainOrLimitation != pain)
+            throw new AppException(409, "Check-in đã có câu trả lời. Hãy tải lại.");
+        return Map(row);
+    }
+
     public async Task<CheckInReminderResponse> GetReminderAsync(Guid userId, CancellationToken ct)
     {
         await PremiumAccess.RequireAsync(db, userId, clock.GetUtcNow().UtcDateTime, ct);

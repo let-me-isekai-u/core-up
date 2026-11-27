@@ -27,12 +27,7 @@ public sealed class ProfileService(IApplicationDbContext db, WorkoutPlanService 
         var now = DateTime.UtcNow;
         if (profile is null)
         {
-            profile = new UserProfile
-            {
-                Id = Guid.NewGuid(), UserId = userId, FullName = user.Username,
-                Goal = FitnessGoal.BuildMuscle, TrainingDaysPerWeek = 3,
-                PreferredWorkoutDurationMinutes = 20, CreatedAt = now
-            };
+            profile = NewProfile(user, now);
             db.UserProfiles.Add(profile);
         }
         if (!string.IsNullOrWhiteSpace(request.FullName)) profile.FullName = request.FullName.Trim();
@@ -44,6 +39,8 @@ public sealed class ProfileService(IApplicationDbContext db, WorkoutPlanService 
         // Skipping measurements neither writes fake values nor clears existing measurements.
         if (request.ShareMeasurements)
             ApplyMeasurements(profile, request.HeightCm, request.WeightKg, profile.TargetWeightKg);
+        var draft = await db.SurveyDrafts.SingleOrDefaultAsync(x => x.UserId == userId && x.Section == SurveySection.Assessment, ct);
+        if (draft is not null) db.SurveyDrafts.Remove(draft);
         // Replacing a plan only deactivates its old version. Existing session targets and history stay intact.
         var plan = await workoutPlans.ApplyStandardAsync(profile, ct);
         return profile.ToResponse(new(plan.Id, plan.Name, plan.Goal, plan.Difficulty,
@@ -52,13 +49,29 @@ public sealed class ProfileService(IApplicationDbContext db, WorkoutPlanService 
 
     public async Task<ProfileResponse> UpdateMeasurementsAsync(Guid userId, MeasurementsRequest request, CancellationToken ct)
     {
-        var profile = await db.UserProfiles.SingleOrDefaultAsync(x => x.UserId == userId, ct)
-            ?? throw new AppException(404, "Profile was not found.");
-        ApplyMeasurements(profile, request.HeightCm, request.WeightKg, request.TargetWeightKg);
-        profile.UpdatedAt = DateTime.UtcNow;
+        var now = DateTime.UtcNow;
+        var profile = await db.UserProfiles.SingleOrDefaultAsync(x => x.UserId == userId, ct);
+        if (profile is null)
+        {
+            if (request.HeightCm is null && request.WeightKg is null && request.TargetWeightKg is null)
+                throw new AppException(400, "Nhập ít nhất một số đo hoặc chọn Để sau.");
+            var user = await db.Users.AsNoTracking().SingleOrDefaultAsync(x => x.Id == userId, ct)
+                ?? throw new AppException(404, "User was not found.");
+            profile = NewProfile(user, now);
+            db.UserProfiles.Add(profile);
+        }
+        if (ApplyMeasurements(profile, request.HeightCm, request.WeightKg, request.TargetWeightKg))
+            await MarkMeasurementUpdateAsync(db, profile, now, ct);
         await db.SaveChangesAsync(ct);
         return profile.ToResponse();
     }
+
+    private static UserProfile NewProfile(User user, DateTime now) => new()
+    {
+        Id = Guid.NewGuid(), UserId = user.Id, FullName = user.Username,
+        Goal = FitnessGoal.BuildMuscle, TrainingDaysPerWeek = 3,
+        PreferredWorkoutDurationMinutes = 20, CreatedAt = now
+    };
 
     // Legacy profile endpoints remain available; level changes use the questionnaire endpoint.
     public async Task<ProfileResponse> CreateAsync(Guid userId, ProfileRequest request, CancellationToken ct)
@@ -87,8 +100,12 @@ public sealed class ProfileService(IApplicationDbContext db, WorkoutPlanService 
         return profile.ToResponse();
     }
 
-    private void ApplyMeasurements(UserProfile profile, decimal? height, decimal? weight, decimal? target)
+    private bool ApplyMeasurements(UserProfile profile, decimal? height, decimal? weight, decimal? target)
     {
+        height = RoundMeasurement(height);
+        weight = RoundMeasurement(weight);
+        target = RoundMeasurement(target);
+        var changed = profile.HeightCm != height || profile.WeightKg != weight || profile.TargetWeightKg != target;
         if (weight.HasValue && profile.WeightKg != weight)
             db.WeightRecords.Add(new WeightRecord
             {
@@ -97,8 +114,23 @@ public sealed class ProfileService(IApplicationDbContext db, WorkoutPlanService 
         profile.HeightCm = height;
         profile.WeightKg = weight;
         profile.TargetWeightKg = target;
-        profile.Bmi = height is decimal h && weight is decimal w ? BmiCalculator.Calculate(h, w) : null;
-        profile.BmiCategory = profile.Bmi is decimal bmi ? BmiCalculator.Classify(bmi) : null;
+        profile.Bmi = BmiCalculator.FromProfileMeasurements(height, weight);
+        profile.BmiCategory = BmiCalculator.ClassifyAdult(profile.Bmi, profile.DateOfBirth, DateOnly.FromDateTime(DateTime.UtcNow));
+        return changed;
+    }
+
+    internal static decimal? RoundMeasurement(decimal? value) =>
+        value is decimal number ? Math.Round(number, 2, MidpointRounding.AwayFromZero) : null;
+
+    internal static async Task MarkMeasurementUpdateAsync(IApplicationDbContext db, UserProfile profile, DateTime now, CancellationToken ct)
+    {
+        // Only carry forward proposals based on the current profile version. Their training inputs,
+        // decisions and schedules are unchanged. The timestamp still invalidates stale REE inputs.
+        var version = profile.UpdatedAt;
+        var proposals = await db.TrainingProposals.Where(x => x.UserId == profile.UserId && x.ProfileVersionUtc == version &&
+            x.State != ProposalState.Rejected).ToListAsync(ct);
+        foreach (var proposal in proposals) proposal.ProfileVersionUtc = now;
+        profile.UpdatedAt = now;
     }
 
     private void Apply(UserProfile profile, ProfileRequest request)

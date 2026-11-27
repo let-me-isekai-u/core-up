@@ -15,6 +15,7 @@ public sealed class CoreUpDbContext(DbContextOptions<CoreUpDbContext> options)
     public DbSet<CheckInReminder> CheckInReminders => Set<CheckInReminder>();
     public DbSet<WeeklyCheckIn> WeeklyCheckIns => Set<WeeklyCheckIn>();
     public DbSet<TrainingProposal> TrainingProposals => Set<TrainingProposal>();
+    public DbSet<SurveyDraft> SurveyDrafts => Set<SurveyDraft>();
     public DbSet<CoreCalendarDay> CoreCalendarDays => Set<CoreCalendarDay>();
 
     public DbSet<EmailChallenge> EmailChallenges => Set<EmailChallenge>();
@@ -71,6 +72,7 @@ public sealed class CoreUpDbContext(DbContextOptions<CoreUpDbContext> options)
         {
             entity.ToTable("user_profiles");
             entity.HasKey(x => x.Id);
+            entity.Property(x => x.UpdatedAt).IsConcurrencyToken();
             entity.Property(x => x.FullName).HasMaxLength(150).IsRequired();
             entity.Property(x => x.HeightCm).HasPrecision(6, 2);
             entity.Property(x => x.WeightKg).HasPrecision(6, 2);

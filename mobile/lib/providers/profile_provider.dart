@@ -8,39 +8,49 @@ class ProfileProvider extends ChangeNotifier {
   final AuthProvider api;
   Map<String, dynamic>? data;
   bool loading = false, missing = false;
+  bool _saving = false;
+  int _request = 0;
   String? error, _owner;
 
+  String get _account => '${api.status.name}:${api.token}';
+  bool _isCurrent(String? owner, int request) =>
+      owner == _owner && owner == _account && request == _request;
+
   void syncAccount() {
-    final owner = '${api.status.name}:${api.token}';
+    final owner = _account;
     if (_owner == owner) return;
     _owner = owner;
     data = null;
     missing = false;
     error = null;
     loading = false;
+    _saving = false;
+    _request++;
   }
 
   Future<bool> load() async {
     if (!api.isAuthenticated) return false;
     syncAccount();
+    if (_saving) return false;
     final owner = _owner;
+    final request = ++_request;
     loading = true;
     missing = false;
     error = null;
     notifyListeners();
     try {
       final response = await api.dio.get('/api/profile');
-      if (owner != _owner) return false;
+      if (!_isCurrent(owner, request)) return false;
       data = Map<String, dynamic>.from(response.data);
       return true;
     } catch (e) {
-      if (owner != _owner) return false;
+      if (!_isCurrent(owner, request)) return false;
       missing = e is DioException && e.response?.statusCode == 404;
       if (missing) data = null;
       error = missing ? null : _message(e);
       return false;
     } finally {
-      if (owner == _owner) {
+      if (_isCurrent(owner, request)) {
         loading = false;
         notifyListeners();
       }
@@ -51,7 +61,8 @@ class ProfileProvider extends ChangeNotifier {
     if (error is DioException && error.response?.data is Map) {
       final body = error.response!.data as Map;
       if (body['detail'] is String) return body['detail'] as String;
-      if (body['errors'] is Map) return 'Vui lòng kiểm tra câu trả lời, mức tập và số đo đã nhập.';
+      if (body['errors'] is Map)
+        return 'Vui lòng kiểm tra câu trả lời, mức tập và số đo đã nhập.';
     }
     return api.message(error);
   }
@@ -62,8 +73,10 @@ class ProfileProvider extends ChangeNotifier {
     final owner = _owner;
     error = null;
     try {
-      final response = await api.dio.post('/api/profile/fitness-assessment/preview',
-        data: {'answers': answers});
+      final response = await api.dio.post(
+        '/api/profile/fitness-assessment/preview',
+        data: {'answers': answers},
+      );
       if (owner != _owner || !api.isAuthenticated) return null;
       return Map<String, dynamic>.from(response.data);
     } catch (e) {
@@ -82,25 +95,39 @@ class ProfileProvider extends ChangeNotifier {
 
   Future<bool> save(Map<String, dynamic> body) => _save('/api/profile', body);
 
-  Future<bool> _save(String path, Map<String, dynamic> body, {bool put = false}) async {
+  Future<bool> _save(
+    String path,
+    Map<String, dynamic> body, {
+    bool put = false,
+  }) async {
     if (!api.isAuthenticated) return false;
     syncAccount();
+    if (_saving) return false;
     final owner = _owner;
+    final request = ++_request;
+    final token = api.token;
+    final options = token == null
+        ? null
+        : Options(headers: {'Authorization': 'Bearer $token'});
+    _saving = true;
     loading = true;
     error = null;
     notifyListeners();
     try {
-      final response = put ? await api.dio.put(path, data: body) : await api.dio.post(path, data: body);
-      if (owner != _owner) return false;
+      final response = put
+          ? await api.dio.put(path, data: body, options: options)
+          : await api.dio.post(path, data: body, options: options);
+      if (!_isCurrent(owner, request)) return false;
       data = Map<String, dynamic>.from(response.data);
       missing = false;
       api.needsProfile = false;
       return true;
     } catch (e) {
-      if (owner == _owner) error = _message(e);
+      if (_isCurrent(owner, request)) error = _message(e);
       return false;
     } finally {
-      if (owner == _owner) {
+      if (_isCurrent(owner, request)) {
+        _saving = false;
         loading = false;
         notifyListeners();
       }

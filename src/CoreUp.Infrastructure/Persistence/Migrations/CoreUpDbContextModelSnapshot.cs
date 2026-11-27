@@ -972,6 +972,39 @@ namespace CoreUp.Infrastructure.Persistence.Migrations
                     b.ToTable("premium_payment_orders", (string)null);
                 });
 
+            modelBuilder.Entity("CoreUp.Domain.SurveyDraft", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Section")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<string>("Consent")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<string>("ConsentVersion")
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)");
+
+                    b.Property<string>("Inputs")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<Guid>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("UserId", "Section");
+
+                    b.ToTable("survey_drafts", (string)null);
+                });
+
             modelBuilder.Entity("CoreUp.Domain.TrainingProposal", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1607,6 +1640,15 @@ namespace CoreUp.Infrastructure.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("CoreUp.Domain.SurveyDraft", b =>
+                {
+                    b.HasOne("CoreUp.Domain.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
 

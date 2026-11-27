@@ -2,10 +2,8 @@ using System.Data;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Text.Json;
-using CoreUp.Application;
 using CoreUp.Domain;
 using CoreUp.Infrastructure.Persistence;
-using CoreUp.Infrastructure.Premium;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -14,12 +12,11 @@ namespace CoreUp.Api;
 
 internal static class DemoAccountSetup
 {
-    private const string Database = "coreup_demo_20261126";
-    private static readonly Guid FreeId = new("6d1d1a09-8808-47c2-a35a-8b9e631794a1");
-    private static readonly Guid PremiumId = new("6d1d1a09-8808-47c2-a35a-8b9e631794a2");
-    private const string FreeUsername = "coreup_demo_free";
-    private const string PremiumUsername = "coreup_demo_premium";
-    private const string TimeZone = "Asia/Ho_Chi_Minh";
+    internal const string Database = "coreup_demo_20261126";
+    internal static readonly Guid FreeId = new("6d1d1a09-8808-47c2-a35a-8b9e631794a1");
+    internal static readonly Guid PremiumId = new("6d1d1a09-8808-47c2-a35a-8b9e631794a2");
+    internal const string FreeUsername = "coreup_demo_free";
+    internal const string PremiumUsername = "coreup_demo_premium";
     private const UnixFileMode PrivateFile = UnixFileMode.UserRead | UnixFileMode.UserWrite;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
@@ -64,39 +61,6 @@ internal static class DemoAccountSetup
         db.AdminAuditEvents.Add(new() { Id = Guid.NewGuid(), TargetUserId = PremiumId, Action = "PremiumGranted",
             PreviousState = "Free", NewState = "AdminDemoGrant", Reason = "DevelopmentFixture", CreatedAt = now });
         await db.SaveChangesAsync(ct);
-        var profiles = services.GetRequiredService<ProfileService>();
-        await profiles.AssessAsync(FreeId, new()
-        {
-            FullName = "Demo Free", UserSelectedLevel = FitnessLevel.Beginner, Answers = [0, 1, 1, 0, 1, 0, 0],
-            ShareMeasurements = true, HeightCm = 168, WeightKg = 65
-        }, ct);
-        await profiles.AssessAsync(PremiumId, new()
-        {
-            FullName = "Demo Premium", UserSelectedLevel = FitnessLevel.Intermediate, Answers = [1, 1, 1, 1, 1, 1, 0],
-            ShareMeasurements = true, HeightCm = 172, WeightKg = 70
-        }, ct);
-        var fixtureProfiles = await db.UserProfiles.ToListAsync(ct);
-        foreach (var profile in fixtureProfiles)
-        {
-            profile.DateOfBirth = profile.UserId == FreeId ? new(1998, 4, 14) : new(1994, 8, 22);
-            profile.Goal = profile.UserId == FreeId ? FitnessGoal.BuildMuscle : FitnessGoal.Maintain;
-        }
-        await db.SaveChangesAsync(ct);
-        await services.GetRequiredService<WeeklyCheckInService>().CreateAsync(PremiumId, new()
-        {
-            TimeZoneId = TimeZone, ConsentVersion = WeeklyCheckInService.ConsentVersion, HeightCm = 172, WeightKg = 70, WaistCm = 81,
-            SleepQuality = 4, Fatigue = 2, Rpe = 5, Recovery = RecoveryRating.Recovered, PainOrLimitation = false,
-            AvailableWeekdays = [DayOfWeek.Monday, DayOfWeek.Wednesday, DayOfWeek.Friday]
-        }, ct);
-        var training = services.GetRequiredService<TrainingRecommendationService>();
-        var proposal = await training.CreateAsync(PremiumId, new()
-        {
-            TimeZoneId = TimeZone, ConsentVersion = TrainingRecommendationService.ConsentVersion,
-            PreferredMinutes = 25
-        }, ct);
-        // The demo fixture explicitly accepts its own synthetic proposal; normal accounts always decide through the API.
-        await training.DecideAsync(PremiumId, proposal.Id ?? throw new InvalidOperationException("Demo proposal was unavailable."),
-            ProposalDecision.Accept, ct);
         await tx.CommitAsync(ct);
         Console.WriteLine($"Created two Development demo accounts. Private credential file: {path}");
     }

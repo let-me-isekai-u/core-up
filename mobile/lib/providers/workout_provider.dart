@@ -11,7 +11,8 @@ export '../models/workout/guest_catalog.dart';
 class WorkoutProvider extends ChangeNotifier {
   WorkoutProvider(this.api, {this.adPolicy = const AdPolicy()});
   final AdPolicy adPolicy;
-  bool get shouldShowAds => adPolicy.shouldShowAds(isGuest: session?['isGuest'] == true);
+  bool get shouldShowAds =>
+      adPolicy.shouldShowAds(isGuest: session?['isGuest'] == true);
   final AuthProvider api;
   List<Map<String, dynamic>> exercises = [], weights = [], history = [];
   Map<String, dynamic>? plan, session, progress;
@@ -22,9 +23,14 @@ class WorkoutProvider extends ChangeNotifier {
     final owner = '${api.status.name}:${api.token}';
     if (_owner == owner) return;
     _owner = owner;
-    exercises = []; weights = []; history = [];
-    plan = null; session = null; progress = null;
-    error = null; loading = false;
+    exercises = [];
+    weights = [];
+    history = [];
+    plan = null;
+    session = null;
+    progress = null;
+    error = null;
+    loading = false;
   }
 
   String _message(Object error) {
@@ -53,7 +59,10 @@ class WorkoutProvider extends ChangeNotifier {
         }
       }
     } finally {
-      if (owner == _owner) { loading = false; notifyListeners(); }
+      if (owner == _owner) {
+        loading = false;
+        notifyListeners();
+      }
     }
   }
 
@@ -80,7 +89,10 @@ class WorkoutProvider extends ChangeNotifier {
     } catch (e) {
       if (owner == _owner) error = _message(e);
     } finally {
-      if (owner == _owner) { loading = false; notifyListeners(); }
+      if (owner == _owner) {
+        loading = false;
+        notifyListeners();
+      }
     }
   }
 
@@ -101,7 +113,10 @@ class WorkoutProvider extends ChangeNotifier {
       weights = (r[1].data as List)
           .map((x) => Map<String, dynamic>.from(x))
           .toList();
-      weights.sort((a, b) => b['recordedAt'].toString().compareTo(a['recordedAt'].toString()));
+      weights.sort(
+        (a, b) =>
+            b['recordedAt'].toString().compareTo(a['recordedAt'].toString()),
+      );
       history = (r[2].data as List)
           .map((x) => Map<String, dynamic>.from(x))
           .toList();
@@ -110,7 +125,10 @@ class WorkoutProvider extends ChangeNotifier {
       if (owner == _owner) error = _message(e);
       return false;
     } finally {
-      if (owner == _owner) { loading = false; notifyListeners(); }
+      if (owner == _owner) {
+        loading = false;
+        notifyListeners();
+      }
     }
   }
 
@@ -128,7 +146,10 @@ class WorkoutProvider extends ChangeNotifier {
       if (owner == _owner) error = _message(e);
       return false;
     } finally {
-      if (owner == _owner) { loading = false; notifyListeners(); }
+      if (owner == _owner) {
+        loading = false;
+        notifyListeners();
+      }
     }
   }
 
@@ -136,8 +157,10 @@ class WorkoutProvider extends ChangeNotifier {
     final owner = _owner;
     error = null;
     try {
-      final response = await api.dio.post('/api/workout-sessions/start',
-        data: {'workoutPlanId': plan!['id']});
+      final response = await api.dio.post(
+        '/api/workout-sessions/start',
+        data: {'workoutPlanId': plan!['id']},
+      );
       if (owner != _owner) return false;
       session = Map<String, dynamic>.from(response.data);
       notifyListeners();
@@ -146,6 +169,53 @@ class WorkoutProvider extends ChangeNotifier {
       if (owner == _owner) error = _message(e);
       notifyListeners();
       return false;
+    }
+  }
+
+  /// Premium sessions must reference today's schedule day; the backend
+  /// returns the existing session for that day instead of creating a duplicate.
+  Future<bool> startScheduled({
+    required String workoutPlanId,
+    required String scheduleDayId,
+  }) async {
+    final token = api.token;
+    if (!api.isAuthenticated || token == null) return false;
+    final owner = _owner;
+    error = null;
+    try {
+      final response = await api.dio.post(
+        '/api/workout-sessions/start',
+        options: Options(headers: {'Authorization': 'Bearer $token'}),
+        data: {'workoutPlanId': workoutPlanId, 'scheduleDayId': scheduleDayId},
+      );
+      if (owner != _owner || token != api.token) return false;
+      session = Map<String, dynamic>.from(response.data);
+      notifyListeners();
+      return true;
+    } catch (e) {
+      if (owner == _owner && token == api.token) {
+        error = _message(e);
+        notifyListeners();
+      }
+      return false;
+    }
+  }
+
+  /// GET /api/workout-plans/{id} for the Premium preview (backend checks access).
+  Future<Map<String, dynamic>?> fetchPlan(String id) async {
+    final token = api.token;
+    if (!api.isAuthenticated || token == null) return null;
+    final owner = _owner;
+    try {
+      final response = await api.dio.get(
+        '/api/workout-plans/$id',
+        options: Options(headers: {'Authorization': 'Bearer $token'}),
+      );
+      if (owner != _owner || token != api.token) return null;
+      return Map<String, dynamic>.from(response.data);
+    } catch (e) {
+      if (owner == _owner) error = _message(e);
+      return null;
     }
   }
 
@@ -179,24 +249,34 @@ class WorkoutProvider extends ChangeNotifier {
   Future<void> complete(Map<String, dynamic> exercise) async {
     final active = session!;
     final rows = active['exercises'] as List;
-    if (rows.any((row) => row['id'] == exercise['id'] && row['isCompleted'] == true)) return;
+    if (rows.any(
+      (row) => row['id'] == exercise['id'] && row['isCompleted'] == true,
+    ))
+      return;
     error = null;
     try {
       if (active['isGuest'] == true) {
         final row = rows.firstWhere((row) => row['id'] == exercise['id']);
         row['isCompleted'] = true;
         row['completedSets'] = exercise['targetSets'];
-        active['completedExercises'] = rows.where((row) => row['isCompleted'] == true).length;
+        active['completedExercises'] = rows
+            .where((row) => row['isCompleted'] == true)
+            .length;
       } else {
-        session = Map<String, dynamic>.from((await api.dio.put(
-          '/api/workout-sessions/${active['id']}/exercises/${exercise['id']}',
-          data: {
-            'completedSets': exercise['targetSets'],
-            'completedReps': (exercise['targetReps'] ?? 0) * exercise['targetSets'],
-            'completedDurationSeconds': (exercise['targetDurationSeconds'] ?? 0) * exercise['targetSets'],
-            'isCompleted': true,
-          },
-        )).data);
+        session = Map<String, dynamic>.from(
+          (await api.dio.put(
+            '/api/workout-sessions/${active['id']}/exercises/${exercise['id']}',
+            data: {
+              'completedSets': exercise['targetSets'],
+              'completedReps':
+                  (exercise['targetReps'] ?? 0) * exercise['targetSets'],
+              'completedDurationSeconds':
+                  (exercise['targetDurationSeconds'] ?? 0) *
+                  exercise['targetSets'],
+              'isCompleted': true,
+            },
+          )).data,
+        );
       }
     } catch (e) {
       error = _message(e);
@@ -208,7 +288,9 @@ class WorkoutProvider extends ChangeNotifier {
 
   Future<void> end({int? durationSeconds}) async {
     final active = session!;
-    if ((active['exercises'] as List).any((row) => row['isCompleted'] != true)) {
+    if ((active['exercises'] as List).any(
+      (row) => row['isCompleted'] != true,
+    )) {
       throw StateError('Chưa hoàn thành tất cả bài tập.');
     }
     error = null;
@@ -221,12 +303,14 @@ class WorkoutProvider extends ChangeNotifier {
         final latest = Map<String, dynamic>.from(
           (await api.dio.get('/api/workout-sessions/${active['id']}')).data,
         );
-        session = latest['status'] == 'Completed' ? latest : Map<String, dynamic>.from(
-          (await api.dio.post(
-            '/api/workout-sessions/${active['id']}/complete',
-            data: {'activeTrainingSeconds': durationSeconds},
-          )).data,
-        );
+        session = latest['status'] == 'Completed'
+            ? latest
+            : Map<String, dynamic>.from(
+                (await api.dio.post(
+                  '/api/workout-sessions/${active['id']}/complete',
+                  data: {'activeTrainingSeconds': durationSeconds},
+                )).data,
+              );
       }
     } catch (e) {
       error = _message(e);
@@ -248,7 +332,9 @@ class WorkoutProvider extends ChangeNotifier {
         if (latest['status'] == 'InProgress') {
           await api.dio.post('/api/workout-sessions/${active['id']}/cancel');
         } else if (latest['status'] != 'Cancelled') {
-          throw StateError('Buổi tập đã kết thúc. Hãy thử lưu lại để đồng bộ kết quả.');
+          throw StateError(
+            'Buổi tập đã kết thúc. Hãy thử lưu lại để đồng bộ kết quả.',
+          );
         }
       }
       session = null;

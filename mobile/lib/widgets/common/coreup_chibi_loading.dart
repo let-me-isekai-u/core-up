@@ -1,10 +1,19 @@
 part of '../../screens/core_up_screens.dart';
 
 class CoreUpChibiLoading extends StatefulWidget {
-  const CoreUpChibiLoading({super.key, this.message, this.width = 120});
+  const CoreUpChibiLoading({
+    super.key,
+    this.message,
+    this.width = 120,
+    this.height,
+    this.artworkScale = 1,
+    this.animate = true,
+  });
 
   final String? message;
-  final double width;
+  final double width, artworkScale;
+  final double? height;
+  final bool animate;
 
   @override
   State<CoreUpChibiLoading> createState() => _CoreUpChibiLoadingState();
@@ -17,39 +26,58 @@ class _CoreUpChibiLoadingState extends State<CoreUpChibiLoading> {
     'assets/crunch_chibi_03.png',
     'assets/crunch_chibi_02.png',
   ];
-  static const _durations = [120, 120, 160, 120];
+  static const _durations = [260, 160, 310, 160];
 
   Timer? _timer;
-  var _index = 0;
-  var _ready = false;
-  var _precacheStarted = false;
+  int _index = 0;
+  bool _ready = false;
+  bool _motionAllowed = true;
+  bool _precacheStarted = false;
+  bool get _animated => widget.animate && _motionAllowed;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (MediaQuery.disableAnimationsOf(context)) { _timer?.cancel(); _timer = null; } else if (_ready && _timer == null) { _scheduleNextFrame(); }
-    if (_precacheStarted) return;
-    _precacheStarted = true;
-    _prepareFrames();
+    _motionAllowed =
+        !MediaQuery.disableAnimationsOf(context) && TickerMode.of(context);
+    _syncAnimation();
+  }
+
+  @override
+  void didUpdateWidget(covariant CoreUpChibiLoading oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.animate != widget.animate) _syncAnimation();
+  }
+
+  void _syncAnimation() {
+    if (!_animated) {
+      _timer?.cancel();
+      _timer = null;
+      _index = 0;
+    } else if (_ready) {
+      _timer ??= _nextFrame();
+    } else if (!_precacheStarted) {
+      _precacheStarted = true;
+      _prepareFrames();
+    }
   }
 
   Future<void> _prepareFrames() async {
     await Future.wait(
-      _frames.toSet().map((frame) => precacheImage(AssetImage(frame), context)),
+      _frames.toSet().map(
+        (frame) =>
+            precacheImage(AssetImage(frame), context, onError: (_, _) {}),
+      ),
     );
     if (!mounted) return;
-    setState(() => _ready = true);
-    _scheduleNextFrame();
+    _ready = true;
+    _syncAnimation();
   }
 
-  void _scheduleNextFrame() {
-    if (!mounted || MediaQuery.disableAnimationsOf(context)) return;
-    _timer = Timer(Duration(milliseconds: _durations[_index]), () {
-      if (!mounted) return;
-      setState(() => _index = (_index + 1) % _frames.length);
-      _scheduleNextFrame();
-    });
-  }
+  Timer _nextFrame() => Timer(Duration(milliseconds: _durations[_index]), () {
+    setState(() => _index = (_index + 1) % _frames.length);
+    _timer = _nextFrame();
+  });
 
   @override
   void dispose() {
@@ -58,30 +86,49 @@ class _CoreUpChibiLoadingState extends State<CoreUpChibiLoading> {
   }
 
   @override
-  Widget build(BuildContext context) => Center(
-    child: Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        SizedBox(
-          width: widget.width,
-          height: widget.width,
-          child: _ready
-              ? Image.asset(
-                  _frames[_index],
-                  fit: BoxFit.contain,
-                  gaplessPlayback: true,
-                )
-              : const SizedBox.shrink(),
-        ),
-        if (widget.message != null) ...[
-          const SizedBox(height: 12),
-          Text(
-            widget.message!,
-            textAlign: TextAlign.center,
-            style: const TextStyle(color: muted, fontSize: 14),
+  Widget build(BuildContext context) {
+    final frame = _frames[_index];
+    final pose = Image.asset(
+      frame,
+      key: ValueKey(frame),
+      fit: BoxFit.contain,
+      excludeFromSemantics: true,
+      errorBuilder: (context, error, stack) =>
+          const Center(child: CoreUpMark(size: 46)),
+    );
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            width: widget.width,
+            height: widget.height ?? widget.width,
+            child: Transform.scale(
+              scale: widget.artworkScale,
+              child: _animated
+                  ? AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 90),
+                      child: pose,
+                    )
+                  : pose,
+            ),
           ),
+          if (widget.message != null) ...[
+            const SizedBox(height: 12),
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                widget.message!,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  fontSize: 14,
+                ),
+              ),
+            ),
+          ],
         ],
-      ],
-    ),
-  );
+      ),
+    );
+  }
 }

@@ -7,6 +7,17 @@ internal static class PremiumPlanningModel
 {
     public static void Configure(ModelBuilder model)
     {
+        model.Entity<SurveyDraft>(e =>
+        {
+            e.ToTable("survey_drafts");
+            e.HasKey(x => new { x.UserId, x.Section });
+            e.Property(x => x.Section).HasConversion<string>().HasMaxLength(16);
+            e.Property(x => x.Consent).HasConversion<string>().HasMaxLength(16);
+            e.Property(x => x.ConsentVersion).HasMaxLength(24);
+            e.Property(x => x.Revision).IsConcurrencyToken();
+            e.Property(x => x.Inputs).HasColumnType("jsonb");
+            e.HasOne<User>().WithMany().HasForeignKey(x => x.UserId);
+        });
         model.Entity<PremiumPaymentOrder>(e =>
         {
             e.ToTable("premium_payment_orders");

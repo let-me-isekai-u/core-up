@@ -21,6 +21,8 @@ class AuthProvider extends ChangeNotifier {
   );
   final LocalStorageService localStorage;
   final String tokenStorageKey;
+  final VoidCallback? onSessionExpired;
+  bool _disposed = false;
   late final Dio dio;
   String? token, error;
   Map<String, String> fieldErrors = {};
@@ -29,25 +31,79 @@ class AuthProvider extends ChangeNotifier {
   bool needsEmailVerification = false;
   bool verificationRequired = false;
   String? email;
+  String? userId;
   bool submitting = false;
-  AuthProvider(this.localStorage, {this.tokenStorageKey = 'access_token'}) {
+  AuthProvider(
+    this.localStorage, {
+    this.tokenStorageKey = 'access_token',
+    this.onSessionExpired,
+  }) {
     dio = Dio(
       BaseOptions(
         baseUrl: apiBaseUrl,
         connectTimeout: const Duration(seconds: 12),
+        receiveTimeout: const Duration(seconds: 20),
       ),
     );
     dio.interceptors.add(
       InterceptorsWrapper(
         onRequest: (o, h) {
-          if (token != null) o.headers['Authorization'] = 'Bearer ' + token!;
+          final currentToken = token;
+          if (currentToken != null) {
+            o.headers.putIfAbsent(
+              'Authorization',
+              () => 'Bearer $currentToken',
+            );
+          }
           h.next(o);
+        },
+        onError: (error, handler) {
+          final currentToken = token;
+          if (error.response?.statusCode == 401 &&
+              isAuthenticated &&
+              currentToken != null &&
+              _isSessionRequest(error.requestOptions.path) &&
+              error.requestOptions.headers['Authorization'] ==
+                  'Bearer $currentToken') {
+            _expireSession();
+          }
+          handler.next(error);
         },
       ),
     );
   }
   bool get isGuest => status == AuthStatus.guest;
   bool get isAuthenticated => status == AuthStatus.authenticated;
+
+  bool _isSessionRequest(String path) =>
+      !path.startsWith('/api/auth/') || path == '/api/auth/me';
+
+  Future<void> _expireSession() async {
+    token = null;
+    try {
+      await Future.wait([
+        _deleteStoredToken(),
+        localStorage.clearSessionMode(),
+      ]);
+    } catch (_) {
+      // An unavailable local store must not keep a rejected session active.
+    }
+    if (_disposed || token != null || !isAuthenticated) return;
+    status = AuthStatus.unauthenticated;
+    needsProfile = needsEmailVerification = verificationRequired = false;
+    email = null;
+    userId = null;
+    fieldErrors = {};
+    error = 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.';
+    notifyListeners();
+    onSessionExpired?.call();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
 
   Future<void> _deleteStoredToken() async {
     // The macOS plugin probes synchronizable variants when deleting. On an
@@ -62,6 +118,7 @@ class AuthProvider extends ChangeNotifier {
     final savedMode = await localStorage.sessionMode();
     if (savedMode == 'guest') {
       token = null;
+      userId = null;
       await _deleteStoredToken();
       status = AuthStatus.guest;
       notifyListeners();
@@ -77,6 +134,7 @@ class AuthProvider extends ChangeNotifier {
         needsEmailVerification = me['needsEmailVerification'] == true;
         verificationRequired = me['verificationRequired'] == true;
         email = me['email']?.toString();
+        userId = me['id']?.toString();
         status = AuthStatus.authenticated;
         await localStorage.saveSessionMode('authenticated');
         notifyListeners();
@@ -90,6 +148,7 @@ class AuthProvider extends ChangeNotifier {
           return status;
         }
         token = null;
+        userId = null;
         await _deleteStoredToken();
         await localStorage.clearSessionMode();
       }
@@ -103,6 +162,7 @@ class AuthProvider extends ChangeNotifier {
 
   Future<void> continueAsGuest() async {
     token = null;
+    userId = null;
     needsProfile = false;
     needsEmailVerification = false;
     email = null;
@@ -139,6 +199,7 @@ class AuthProvider extends ChangeNotifier {
       needsEmailVerification = data.needsEmailVerification;
       verificationRequired = data.verificationRequired;
       this.email = data.email;
+      userId = data.userId;
       await _storage.write(key: tokenStorageKey, value: token);
       await localStorage.saveSessionMode('authenticated');
       status = AuthStatus.authenticated;
@@ -174,24 +235,39 @@ class AuthProvider extends ChangeNotifier {
 
   void _requireGoogleTransport() {
     final uri = Uri.parse(apiBaseUrl);
-    final localDebug = kDebugMode && ['localhost', '127.0.0.1', '10.0.2.2', '::1'].contains(uri.host);
+    final localDebug =
+        kDebugMode &&
+        ['localhost', '127.0.0.1', '10.0.2.2', '::1'].contains(uri.host);
     if (uri.scheme != 'https' && !localDebug) {
-      throw StateError('Google Sign-In yêu cầu backend HTTPS (HTTP chỉ dành cho localhost debug).');
+      throw StateError(
+        'Google Sign-In yêu cầu backend HTTPS (HTTP chỉ dành cho localhost debug).',
+      );
     }
   }
 
   Future<AuthResponse?> googleSignIn() async {
     if (submitting) return null;
-    submitting = true; error = null; fieldErrors = {}; notifyListeners();
+    submitting = true;
+    error = null;
+    fieldErrors = {};
+    notifyListeners();
     try {
       _requireGoogleTransport();
       final idToken = await GoogleAuthService.instance.idToken();
       if (idToken == null) return null;
-      final response = await dio.post('/api/auth/google', data: {'idToken': idToken});
-      final data = AuthResponse.fromJson(Map<String, dynamic>.from(response.data));
-      token = data.accessToken; needsProfile = data.needsProfile;
+      final response = await dio.post(
+        '/api/auth/google',
+        data: {'idToken': idToken},
+      );
+      final data = AuthResponse.fromJson(
+        Map<String, dynamic>.from(response.data),
+      );
+      token = data.accessToken;
+      needsProfile = data.needsProfile;
       needsEmailVerification = data.needsEmailVerification;
-      verificationRequired = data.verificationRequired; email = data.email;
+      verificationRequired = data.verificationRequired;
+      email = data.email;
+      userId = data.userId;
       await _storage.write(key: tokenStorageKey, value: token);
       await localStorage.saveSessionMode('authenticated');
       status = AuthStatus.authenticated;
@@ -199,24 +275,35 @@ class AuthProvider extends ChangeNotifier {
     } catch (e) {
       error = e is StateError ? e.message.toString() : message(e);
       return null;
-    } finally { submitting = false; notifyListeners(); }
+    } finally {
+      submitting = false;
+      notifyListeners();
+    }
   }
 
   Future<bool> linkGoogle(String password) async {
     if (!isAuthenticated || submitting) return false;
-    submitting = true; error = null; notifyListeners();
+    submitting = true;
+    error = null;
+    notifyListeners();
     final owner = token;
     try {
       _requireGoogleTransport();
       final idToken = await GoogleAuthService.instance.idToken();
       if (idToken == null || token != owner) return false;
-      await dio.post('/api/auth/google/link', data: {'idToken': idToken, 'currentPassword': password});
+      await dio.post(
+        '/api/auth/google/link',
+        data: {'idToken': idToken, 'currentPassword': password},
+      );
       await logout();
       return true;
     } catch (e) {
       error = e is StateError ? e.message.toString() : securityMessage(e);
       return false;
-    } finally { submitting = false; notifyListeners(); }
+    } finally {
+      submitting = false;
+      notifyListeners();
+    }
   }
 
   Future<bool> securityAction(String path, Map<String, dynamic> data) async {
@@ -247,6 +334,7 @@ class AuthProvider extends ChangeNotifier {
     needsProfile = false;
     needsEmailVerification = false;
     email = null;
+    userId = null;
     await _deleteStoredToken();
     await localStorage.clearSessionMode();
     status = AuthStatus.unauthenticated;
@@ -256,12 +344,17 @@ class AuthProvider extends ChangeNotifier {
   String message(Object e) {
     if (e is DioException) {
       if (e.type == DioExceptionType.connectionError ||
-          e.type == DioExceptionType.connectionTimeout)
+          e.type == DioExceptionType.connectionTimeout ||
+          e.type == DioExceptionType.receiveTimeout ||
+          e.type == DioExceptionType.sendTimeout)
         return 'Không thể kết nối tới máy chủ.';
       if (e.response?.statusCode == 400) {
         return 'Thông tin chưa hợp lệ. Kiểm tra tên tài khoản, email và mật khẩu.';
       }
       if (e.response?.statusCode == 401) {
+        if (_isSessionRequest(e.requestOptions.path)) {
+          return 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.';
+        }
         return 'Tên tài khoản hoặc mật khẩu không đúng.';
       }
       if (e.response?.statusCode == 429) {

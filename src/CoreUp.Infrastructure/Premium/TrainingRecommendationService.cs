@@ -25,18 +25,45 @@ public sealed class TrainingRecommendationService(CoreUpDbContext db, TimeProvid
         if (!Validator.TryValidateObject(request, new(request), null, true) ||
             (request.Goal.HasValue && !Enum.IsDefined(request.Goal.Value)))
             throw new AppException(400, "Dữ liệu đề xuất không hợp lệ.");
-        var zone = CoreLocalCalendar.Zone(request.TimeZoneId);
+        if (await HasDeclinedAsync(userId, ct))
+            return Unavailable("InsufficientData", ["trainingConsent"], []);
+        var result = await EvaluateAsync(userId, request, now, ct);
+        if (result.Preview is not TrainingPreview preview) return result.Response;
+        var proposal = new TrainingProposal
+        {
+            Id = Guid.NewGuid(), UserId = userId, CreatedAtUtc = now, CheckInId = result.CheckInId!.Value,
+            ProfileVersionUtc = result.ProfileVersionUtc, BaseAcceptedProposalId = await LatestAcceptedId(userId, ct),
+            BaseRescheduleId = await LatestRescheduleId(userId, ct),
+            EntitlementRevision = entitlement.Revision, Snapshot = JsonSerializer.Serialize(preview)
+        };
+        db.TrainingProposals.Add(proposal);
+        await db.SaveChangesAsync(ct);
+        return Map(proposal, preview);
+    }
+
+    internal async Task<TrainingProposalResponse> InspectAsync(Guid userId, TrainingProposalRequest request, DateTime now, CancellationToken ct) =>
+        (await EvaluateAsync(userId, request, now, ct)).Response;
+
+    private async Task<TrainingEvaluation> EvaluateAsync(Guid userId, TrainingProposalRequest request, DateTime now, CancellationToken ct)
+    {
         var profile = await db.UserProfiles.AsNoTracking().SingleOrDefaultAsync(x => x.UserId == userId, ct);
         var assessment = profile is null ? null : FitnessAssessmentScoring.FromProfile(profile);
         var checkIn = await LatestCheckIn(userId, ct);
         var missing = new List<string>();
         if (request.ConsentVersion != ConsentVersion) missing.Add("trainingConsent");
         if (assessment is null) missing.Add("confirmedAssessment");
-        if (checkIn is null || checkIn.RecordedAtUtc <= now.AddDays(-14) ||
-            checkIn.PainOrLimitation is null || checkIn.Recovery is null) missing.Add("recentRecoveryCheckIn");
-        if (missing.Count > 0) return Unavailable("InsufficientData", missing, []);
+        if (checkIn is null || checkIn.RecordedAtUtc <= now.AddDays(-14)) missing.Add("recentRecoveryCheckIn");
+        else
+        {
+            if (checkIn.Recovery is null) missing.Add("recovery");
+            if (checkIn.PainOrLimitation is null) missing.Add("painOrLimitation");
+        }
+        if (request.PreferredMinutes == 0) missing.Add("preferredMinutes");
+        if (string.IsNullOrEmpty(request.TimeZoneId)) missing.Add("timeZoneId");
+        if (missing.Count > 0) return new(Unavailable("InsufficientData", missing, []));
+        var zone = CoreLocalCalendar.Zone(request.TimeZoneId);
         if (assessment!.Answers[6] != 0 || checkIn!.PainOrLimitation == true)
-            return Unavailable("NeedsReview", [], ["Dừng các động tác gây đau và trao đổi với chuyên viên y tế trước khi bắt đầu hoặc tăng mức tập."]);
+            return new(Unavailable("NeedsReview", [], ["Dừng các động tác gây đau và trao đổi với chuyên viên y tế trước khi bắt đầu hoặc tăng mức tập."]));
         FitnessAssessmentScoring.EnsureAllowedLevel(assessment, profile!.FitnessLevel);
 
         var history = (await db.WorkoutSessions.AsNoTracking().Include(x => x.Exercises)
@@ -64,8 +91,8 @@ public sealed class TrainingRecommendationService(CoreUpDbContext db, TimeProvid
         var selected = generated.TakeWhile((_, index) =>
             WorkoutPlanGenerator.EstimateMinutes(generated.Take(index + 1).ToArray()) <= request.PreferredMinutes).ToArray();
         if (selected.Length == 0 || days.Length == 0)
-            return Unavailable("NeedsReview", [], [days.Length == 0 ? "Bạn báo chưa hồi phục. Hãy nghỉ Core và check-in lại khi phù hợp."
-                : "Thời lượng đã chọn quá ngắn cho liều mặc định; có thể chọn thời lượng dài hơn."]);
+            return new(Unavailable("NeedsReview", [], [days.Length == 0 ? "Bạn báo chưa hồi phục. Hãy nghỉ Core và check-in lại khi phù hợp."
+                : "Thời lượng đã chọn quá ngắn cho liều mặc định; có thể chọn thời lượng dài hơn."]));
         var start = CoreLocalCalendar.LocalDate(now, zone).AddDays(1);
         var proposedDays = Enumerable.Range(0, 28).Select(offset => start.AddDays(offset))
             .Select(date => new ProposalDay(date, days.Contains(date.DayOfWeek) ? CoreDayKind.Workout :
@@ -77,16 +104,30 @@ public sealed class TrainingRecommendationService(CoreUpDbContext db, TimeProvid
                 x.Exercise.Id, x.Exercise.Slug, x.Exercise.Name, i + 1, x.Sets, x.Reps, x.DurationSeconds, x.RestSeconds)).ToArray(),
             proposedDays, RuleVersion, CatalogVersion, ConsentVersion, now, profile.QuestionnaireCompletedAt!.Value,
             checkIn.RecordedAtUtc, history.FirstOrDefault()?.CompletedAt, history.Length, reasons, warnings, Evidence);
-        var proposal = new TrainingProposal
-        {
-            Id = Guid.NewGuid(), UserId = userId, CreatedAtUtc = now, CheckInId = checkIn.Id,
-            ProfileVersionUtc = profile.UpdatedAt, BaseAcceptedProposalId = await LatestAcceptedId(userId, ct),
-            BaseRescheduleId = await LatestRescheduleId(userId, ct),
-            EntitlementRevision = entitlement.Revision, Snapshot = JsonSerializer.Serialize(preview)
-        };
-        db.TrainingProposals.Add(proposal);
-        await db.SaveChangesAsync(ct);
-        return Map(proposal, preview);
+        return new(new("Ready", null, null, null, null, null, preview, [], warnings), checkIn.Id, profile.UpdatedAt);
+    }
+
+    private sealed record TrainingEvaluation(TrainingProposalResponse Response, Guid? CheckInId = null, DateTime? ProfileVersionUtc = null)
+    {
+        public TrainingPreview? Preview => Response.Preview;
+    }
+
+    internal Task<bool> HasDeclinedAsync(Guid userId, CancellationToken ct) => db.SurveyDrafts.AnyAsync(
+        x => x.UserId == userId && x.Section == SurveySection.Training && x.Consent == SurveyConsent.Declined, ct);
+
+    public async Task<ResumableTrainingProposal> GetResumableAsync(Guid userId, CancellationToken ct)
+    {
+        var now = clock.GetUtcNow().UtcDateTime;
+        var entitlement = await PremiumAccess.RequireAsync(db, userId, now, ct);
+        var row = await db.TrainingProposals.AsNoTracking()
+            .Where(x => x.UserId == userId && (x.State == ProposalState.Pending || x.State == ProposalState.Deferred))
+            .OrderByDescending(x => x.CreatedAtUtc).ThenByDescending(x => x.Id).FirstOrDefaultAsync(ct);
+        if (row is null) return new("None", null);
+        var preview = Read(row);
+        var profile = await db.UserProfiles.AsNoTracking().SingleOrDefaultAsync(x => x.UserId == userId, ct);
+        if (!await IsCurrentAsync(row, preview, profile, entitlement.Revision, now, ct) ||
+            !await MatchesCatalogAsync(preview, profile!, ct)) return new("Stale", null);
+        return new("Available", Map(row, preview));
     }
 
     public async Task<TrainingProposalResponse> GetAsync(Guid userId, Guid id, CancellationToken ct)
@@ -119,17 +160,9 @@ public sealed class TrainingRecommendationService(CoreUpDbContext db, TimeProvid
             var profile = await db.UserProfiles.AsNoTracking().SingleOrDefaultAsync(x => x.UserId == userId, ct);
             var zone = CoreLocalCalendar.Zone(preview.TimeZoneId);
             var today = CoreLocalCalendar.LocalDate(now, zone);
-            var currentCheckIn = await LatestCheckIn(userId, ct);
-            if (preview.Days[0].LocalDate <= today || preview.RuleVersion != RuleVersion || preview.CatalogVersion != CatalogVersion ||
-                profile is null || profile.UpdatedAt != row.ProfileVersionUtc ||
-                entitlement.Revision != row.EntitlementRevision ||
-                currentCheckIn is null || currentCheckIn.Id != row.CheckInId || currentCheckIn.RecordedAtUtc <= now.AddDays(-14) ||
-                await LatestAcceptedId(userId, ct) != row.BaseAcceptedProposalId ||
-                await LatestRescheduleId(userId, ct) != row.BaseRescheduleId)
+            if (!await IsCurrentAsync(row, preview, profile, entitlement.Revision, now, ct))
                 throw new AppException(409, "Đề xuất đã cũ. Hãy tạo đề xuất mới.");
-            var currentCatalog = await CatalogAsync(profile, ct);
-            if (preview.Exercises.Any(x => !currentCatalog.Any(c => c.Exercise.Id == x.ExerciseId &&
-                    c.Sets == x.Sets && c.Reps == x.Reps && c.DurationSeconds == x.DurationSeconds && c.RestSeconds == x.RestSeconds)))
+            if (!await MatchesCatalogAsync(preview, profile!, ct))
                 throw new AppException(409, "Danh mục bài đã thay đổi. Hãy tạo đề xuất mới.");
             var currentDays = await db.CoreCalendarDays.Where(x => x.UserId == userId && x.IsCurrent).ToListAsync(ct);
             var replaced = currentDays.Where(x => x.LocalDate > today && x.LocalDate >
@@ -169,6 +202,21 @@ public sealed class TrainingRecommendationService(CoreUpDbContext db, TimeProvid
         return Map(row, preview);
     }
 
+    private async Task<bool> IsCurrentAsync(TrainingProposal row, TrainingPreview preview, UserProfile? profile,
+        int entitlementRevision, DateTime now, CancellationToken ct)
+    {
+        if (preview.Days[0].LocalDate <= CoreLocalCalendar.LocalDate(now, CoreLocalCalendar.Zone(preview.TimeZoneId)) ||
+            preview.RuleVersion != RuleVersion || preview.CatalogVersion != CatalogVersion || preview.ConsentVersion != ConsentVersion ||
+            profile is null || profile.UpdatedAt != row.ProfileVersionUtc || entitlementRevision != row.EntitlementRevision ||
+            await db.SurveyDrafts.AnyAsync(x => x.UserId == row.UserId && x.Section == SurveySection.Training &&
+                (x.Consent == SurveyConsent.Declined || x.UpdatedAtUtc > row.CreatedAtUtc), ct)) return false;
+        var checkIn = await LatestCheckIn(row.UserId, ct);
+        return checkIn is not null && checkIn.Id == row.CheckInId && checkIn.RecordedAtUtc > now.AddDays(-14) &&
+            checkIn.PainOrLimitation == false && checkIn.Recovery is RecoveryRating.Recovered or RecoveryRating.Partial &&
+            await LatestAcceptedId(row.UserId, ct) == row.BaseAcceptedProposalId &&
+            await LatestRescheduleId(row.UserId, ct) == row.BaseRescheduleId;
+    }
+
     private async Task<TrainingProposal> Find(Guid userId, Guid id, CancellationToken ct) =>
         await db.TrainingProposals.SingleOrDefaultAsync(x => x.UserId == userId && x.Id == id, ct)
         ?? throw new AppException(404, "Không tìm thấy đề xuất.");
@@ -183,6 +231,13 @@ public sealed class TrainingRecommendationService(CoreUpDbContext db, TimeProvid
 
     private Task<WeeklyCheckIn?> LatestCheckIn(Guid userId, CancellationToken ct) =>
         db.WeeklyCheckIns.AsNoTracking().Where(x => x.UserId == userId).OrderByDescending(x => x.RecordedAtUtc).FirstOrDefaultAsync(ct);
+
+    private async Task<bool> MatchesCatalogAsync(TrainingPreview preview, UserProfile profile, CancellationToken ct)
+    {
+        var current = await CatalogAsync(profile, ct);
+        return preview.Exercises.All(x => current.Any(c => c.Exercise.Id == x.ExerciseId &&
+            c.Sets == x.Sets && c.Reps == x.Reps && c.DurationSeconds == x.DurationSeconds && c.RestSeconds == x.RestSeconds));
+    }
 
     private async Task<IReadOnlyList<GeneratedExercise>> CatalogAsync(UserProfile profile, CancellationToken ct)
     {

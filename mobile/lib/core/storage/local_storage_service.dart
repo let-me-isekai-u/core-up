@@ -7,31 +7,15 @@ class LocalStorageService {
   static const _sessionModeKey = 'app_session_mode';
   static const _debugProcessKey = 'debug_process_id';
 
-  Future<DateTime?> premiumPromotionTime(String account) async {
+  Future<String?> themeMode() async {
     final preferences = await SharedPreferences.getInstance();
-    return DateTime.tryParse(preferences.getString('premium_promotion_at_$account') ?? '');
+    return preferences.getString('app_theme_mode');
   }
 
-  Future<void> savePremiumPromotionTime(String account, DateTime time) async {
+  Future<void> saveThemeMode(String mode) async {
     final preferences = await SharedPreferences.getInstance();
-    if (!await preferences.setString('premium_promotion_at_$account', time.toIso8601String())) {
-      throw StateError('Could not save promotion history.');
-    }
-  }
-
-  Future<bool> hasPendingPremiumIntroduction(String account) async {
-    final preferences = await SharedPreferences.getInstance();
-    return preferences.getBool('premium_introduction_pending_$account') ?? false;
-  }
-
-  Future<void> markPendingPremiumIntroduction(String account) async {
-    final preferences = await SharedPreferences.getInstance();
-    await preferences.setBool('premium_introduction_pending_$account', true);
-  }
-
-  Future<void> clearPendingPremiumIntroduction(String account) async {
-    final preferences = await SharedPreferences.getInstance();
-    await preferences.remove('premium_introduction_pending_$account');
+    final saved = await preferences.setString('app_theme_mode', mode);
+    if (!saved) throw StateError('Could not save theme preference.');
   }
 
   Future<bool> hasSeenOnboarding() async {
@@ -61,14 +45,18 @@ class LocalStorageService {
 
   Future<bool> isMeasurementReviewDeferred(String profileId) async {
     final preferences = await SharedPreferences.getInstance();
-    final until = DateTime.tryParse(preferences.getString('measurement_review_after_$profileId') ?? '');
+    final until = DateTime.tryParse(
+      preferences.getString('measurement_review_after_$profileId') ?? '',
+    );
     return until != null && DateTime.now().isBefore(until);
   }
 
   Future<void> deferMeasurementReview(String profileId) async {
     final preferences = await SharedPreferences.getInstance();
-    await preferences.setString('measurement_review_after_$profileId',
-      DateTime.now().add(const Duration(days: 30)).toIso8601String());
+    await preferences.setString(
+      'measurement_review_after_$profileId',
+      DateTime.now().add(const Duration(days: 30)).toIso8601String(),
+    );
   }
 
   Future<bool> isNewDebugProcess() async {

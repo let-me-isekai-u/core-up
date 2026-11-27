@@ -29,6 +29,7 @@ public sealed record WeeklyCheckInResponse(
 
 public sealed record CheckInReminderRequest(bool? Enabled, DayOfWeek? DayOfWeek, TimeOnly? LocalTime, string? TimeZoneId);
 public sealed record CheckInReminderResponse(bool Enabled, DayOfWeek? DayOfWeek, TimeOnly? LocalTime, string? TimeZoneId, DateTime? UpdatedAtUtc);
+public sealed record CompleteCheckInRecoveryRequest(RecoveryRating? Recovery, bool? PainOrLimitation);
 
 public sealed class TrainingProposalRequest
 {
@@ -52,6 +53,7 @@ public sealed record TrainingPreview(string TimeZoneId, FitnessLevel Level, Fitn
 public sealed record TrainingProposalResponse(string Status, Guid? Id, ProposalState? State,
     DateTime? CreatedAtUtc, DateTime? DecidedAtUtc, Guid? WorkoutPlanId, TrainingPreview? Preview,
     IReadOnlyList<string> MissingInputs, IReadOnlyList<string> Warnings);
+public sealed record ResumableTrainingProposal(string Status, TrainingProposalResponse? Proposal);
 
 public enum CalendarPeriod { Day, Week, Month }
 public enum ScheduleStatus { Workout, Rest, Recovery, Completed, Missed, Rescheduled, Unplanned }
