@@ -33,13 +33,14 @@ class ReadinessProvider extends ChangeNotifier {
   }
 
   String? get _requestOwner =>
-      api.isAuthenticated && api.token == _owner ? _owner : null;
+      api.isAuthenticated && api.sessionOwner == _owner ? _owner : null;
   bool _owns(String owner) => _requestOwner == owner;
-  Options _asOwner(String owner) =>
-      Options(headers: {'Authorization': 'Bearer $owner'});
+  Options _asOwner(String owner) => Options(
+    headers: {'Authorization': 'Bearer ${_owns(owner) ? api.token : owner}'},
+  );
 
   void syncAccount() {
-    final owner = api.isAuthenticated ? api.token : null;
+    final owner = api.isAuthenticated ? api.sessionOwner : null;
     if (_owner == owner) return;
     _owner = owner;
     data = null;

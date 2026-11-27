@@ -38,7 +38,7 @@ class _PremiumHubScreenState extends State<PremiumHubScreen>
     final entitlement = context.read<EntitlementProvider>();
     if (force) await entitlement.refresh();
     if (!mounted || !entitlement.hasPremium) return;
-    _loadedFor = auth.token;
+    _loadedFor = auth.sessionOwner;
     final premium = context.read<PremiumProvider>();
     await Future.wait([
       premium.loadCheckIns(),
@@ -52,8 +52,8 @@ class _PremiumHubScreenState extends State<PremiumHubScreen>
     final auth = context.watch<AuthProvider>();
     if (!auth.isAuthenticated) return const SizedBox.shrink();
     final entitlement = context.watch<EntitlementProvider>();
-    if (entitlement.hasPremium && _loadedFor != auth.token) {
-      _loadedFor = auth.token;
+    if (entitlement.hasPremium && _loadedFor != auth.sessionOwner) {
+      _loadedFor = auth.sessionOwner;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _load();
       });

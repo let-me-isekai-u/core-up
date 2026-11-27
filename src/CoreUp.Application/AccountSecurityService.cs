@@ -37,7 +37,7 @@ public sealed class AccountSecurityService(
         // SMTP delivery happens outside the HTTP request via the in-memory sender queue.
         var timer = Stopwatch.StartNew();
         var user = await db.Users.SingleOrDefaultAsync(x => x.Email == address.Trim().ToLowerInvariant(), ct);
-        if (user is not null)
+        if (user is { AccountState: "Active" } && !string.IsNullOrEmpty(user.PasswordHash))
         {
             try { await IssueAsync(user, PasswordReset, ct); }
             catch (AppException ex) when (ex.StatusCode is 429 or 409 or 503) { }
@@ -105,6 +105,7 @@ public sealed class AccountSecurityService(
     public async Task<ResetGrantResponse> VerifyResetAsync(string address, string code, CancellationToken ct)
     {
         var user = await db.Users.SingleOrDefaultAsync(x => x.Email == address.Trim().ToLowerInvariant(), ct) ?? throw InvalidCode();
+        if (user.AccountState != "Active" || string.IsNullOrEmpty(user.PasswordHash)) throw InvalidCode();
         var challenge = await ValidateCodeAsync(user, PasswordReset, code, ct);
         var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         challenge.ResetGrantHash = Hash(challenge, "grant:" + token);
@@ -116,8 +117,9 @@ public sealed class AccountSecurityService(
     public async Task ResetPasswordAsync(ResetPasswordRequest request, CancellationToken ct)
     {
         var user = await db.Users.SingleOrDefaultAsync(x => x.Email == request.Email.Trim().ToLowerInvariant(), ct) ?? throw InvalidCode();
+        if (user.AccountState != "Active" || string.IsNullOrEmpty(user.PasswordHash)) throw InvalidCode();
         var c = await db.EmailChallenges.SingleOrDefaultAsync(x => x.UserId == user.Id && x.Purpose == PasswordReset, ct);
-        if (c is null || !c.Consumed || c.ResetGrantConsumed || c.ResetGrantExpiresAt <= Now || c.TokenVersion != user.TokenVersion ||
+        if (c is null || !c.Consumed || c.ResetGrantConsumed || (c.ResetGrantExpiresAt is null || c.ResetGrantExpiresAt <= Now) || c.TokenVersion != user.TokenVersion ||
             !Matches(c, "grant:" + request.ResetToken, c.ResetGrantHash)) throw InvalidCode();
         c.ResetGrantConsumed = true;
         c.ResetGrantHash = null;
@@ -133,7 +135,7 @@ public sealed class AccountSecurityService(
     {
         var user = await User(userId, ct);
         if (string.IsNullOrEmpty(user.PasswordHash))
-            throw new AppException(400, "Tài khoản dùng Google. Dùng khôi phục qua email để thiết lập mật khẩu trước.");
+            throw new AppException(400, "Tài khoản dùng Google. Hãy tiếp tục đăng nhập bằng Google.");
         if (passwords.VerifyHashedPassword(user, user.PasswordHash, request.CurrentPassword) == PasswordVerificationResult.Failed)
             throw new AppException(400, "Mật khẩu hiện tại không đúng.");
         if (passwords.VerifyHashedPassword(user, user.PasswordHash, request.NewPassword) != PasswordVerificationResult.Failed)

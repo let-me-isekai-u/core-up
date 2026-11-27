@@ -12,6 +12,7 @@ public static class DependencyInjection
         services.AddSingleton(TimeProvider.System);
         services.AddScoped<AccountSecurityService>();
         services.AddScoped<AuthService>();
+        services.AddScoped<RefreshSessionService>();
         services.AddScoped<ProfileService>();
         services.AddScoped<ExerciseService>();
         services.AddScoped<WorkoutPlanService>();

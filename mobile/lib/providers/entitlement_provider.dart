@@ -18,17 +18,17 @@ class EntitlementProvider extends ChangeNotifier implements PremiumEntitlement {
   DateTime? get expiresAt => _expiresAt;
 
   @override
-  bool get isKnown => loaded && !loading && _owner == auth.token;
+  bool get isKnown => loaded && !loading && _owner == auth.sessionOwner;
 
   @override
   bool get hasPremium =>
       auth.isAuthenticated &&
-      _owner == auth.token &&
+      _owner == auth.sessionOwner &&
       _premium &&
       (_expiresAt == null || DateTime.now().toUtc().isBefore(_expiresAt!));
 
   void syncAccount() {
-    final owner = auth.isAuthenticated ? auth.token : null;
+    final owner = auth.isAuthenticated ? auth.sessionOwner : null;
     if (_owner == owner) return;
     _owner = owner;
     _premium = false;
@@ -53,7 +53,7 @@ class EntitlementProvider extends ChangeNotifier implements PremiumEntitlement {
     notifyListeners();
     try {
       final response = await auth.dio.get('/api/account/entitlement');
-      if (_owner != owner || auth.token != owner) return;
+      if (_owner != owner || auth.sessionOwner != owner) return;
       final data = Map<String, dynamic>.from(response.data);
       _premium = data['hasPremium'] == true;
       _expiresAt = DateTime.tryParse(data['expiresAt']?.toString() ?? '');

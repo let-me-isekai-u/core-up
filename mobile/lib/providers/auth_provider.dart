@@ -25,6 +25,13 @@ class AuthProvider extends ChangeNotifier {
   bool _disposed = false;
   late final Dio dio;
   String? token, error;
+  String? _initialAccessToken, _refreshToken;
+  Future<String?>? _pendingRefresh;
+  String? get sessionOwner =>
+      token == null ? null : _initialAccessToken ?? token;
+  String get _refreshStorageKey => '${tokenStorageKey}_refresh';
+  static const _requestOwner = 'coreup.auth.owner';
+  static const _retried = 'coreup.auth.retried';
   Map<String, String> fieldErrors = {};
   AuthStatus status = AuthStatus.initial;
   bool needsProfile = false;
@@ -55,20 +62,13 @@ class AuthProvider extends ChangeNotifier {
               () => 'Bearer $currentToken',
             );
           }
+          if (currentToken != null &&
+              o.headers['Authorization'] == 'Bearer $currentToken') {
+            o.extra[_requestOwner] ??= sessionOwner;
+          }
           h.next(o);
         },
-        onError: (error, handler) {
-          final currentToken = token;
-          if (error.response?.statusCode == 401 &&
-              isAuthenticated &&
-              currentToken != null &&
-              _isSessionRequest(error.requestOptions.path) &&
-              error.requestOptions.headers['Authorization'] ==
-                  'Bearer $currentToken') {
-            _expireSession();
-          }
-          handler.next(error);
-        },
+        onError: _onError,
       ),
     );
   }
@@ -78,13 +78,119 @@ class AuthProvider extends ChangeNotifier {
   bool _isSessionRequest(String path) =>
       !path.startsWith('/api/auth/') || path == '/api/auth/me';
 
-  Future<void> _expireSession() async {
-    token = null;
+  Future<void> _onError(
+    DioException error,
+    ErrorInterceptorHandler handler,
+  ) async {
+    final request = error.requestOptions;
+    final owner = request.extra[_requestOwner];
+    if (_disposed ||
+        error.response?.statusCode != 401 ||
+        !_isSessionRequest(request.path) ||
+        owner == null ||
+        owner != sessionOwner) {
+      handler.next(error);
+      return;
+    }
+    if (request.extra[_retried] != true) {
+      try {
+        final renewed = request.headers['Authorization'] != 'Bearer $token'
+            ? token
+            : await _refreshAccessToken(owner as String);
+        if (renewed != null && owner == sessionOwner) {
+          request.headers['Authorization'] = 'Bearer $renewed';
+          request.extra[_retried] = true;
+          handler.resolve(await dio.fetch<dynamic>(request));
+          return;
+        }
+      } on DioException catch (failure) {
+        // A temporary network failure should leave the stored credentials intact.
+        if (failure.response?.statusCode != 401) {
+          handler.reject(failure);
+          return;
+        }
+      } catch (_) {
+        // An unavailable credential store must not strand the intercepted request.
+      }
+    }
+    if (isAuthenticated && owner == sessionOwner) await _expireSession();
+    handler.next(error);
+  }
+
+  Future<String?> _refreshAccessToken(String owner) async {
+    final credential = _refreshToken;
+    if (credential == null) return null;
+    final pending = _pendingRefresh ??= _rotate(owner, credential);
     try {
-      await Future.wait([
-        _deleteStoredToken(),
-        localStorage.clearSessionMode(),
-      ]);
+      return await pending;
+    } finally {
+      if (identical(_pendingRefresh, pending)) _pendingRefresh = null;
+    }
+  }
+
+  Future<String?> _rotate(String owner, String credential) async {
+    final result = await dio.post(
+      '/api/auth/refresh',
+      data: {'refreshToken': credential},
+    );
+    final session = AuthResponse.fromJson(
+      Map<String, dynamic>.from(result.data),
+    );
+    if (_disposed || sessionOwner != owner || session.refreshToken == null)
+      return null;
+    await _writeCredentials(session);
+    if (_disposed || sessionOwner != owner) return null;
+    _initialAccessToken ??= token;
+    _refreshToken = session.refreshToken;
+    token = session.accessToken;
+    return token;
+  }
+
+  Future<void> _writeCredentials(AuthResponse session) async {
+    await _storage.write(key: _refreshStorageKey, value: session.refreshToken);
+    await _storage.write(key: tokenStorageKey, value: session.accessToken);
+  }
+
+  Future<void> _saveSignIn(AuthResponse session) async {
+    await _writeCredentials(session);
+    await localStorage.saveSessionMode('authenticated');
+    token = _initialAccessToken = session.accessToken;
+    _refreshToken = session.refreshToken;
+    needsProfile = session.needsProfile;
+    needsEmailVerification = session.needsEmailVerification;
+    verificationRequired = session.verificationRequired;
+    email = session.email;
+    userId = session.userId;
+    status = AuthStatus.authenticated;
+  }
+
+  Future<void> _clearCredentials({bool revoke = false}) async {
+    final credential = _refreshToken;
+    final pending = _pendingRefresh;
+    token = _initialAccessToken = _refreshToken = null;
+    _pendingRefresh = null;
+    if (pending != null) {
+      try {
+        await pending;
+      } catch (_) {}
+    }
+    await _deleteStoredToken();
+    if (revoke && credential != null) {
+      try {
+        await dio.post(
+          '/api/auth/logout',
+          data: {'refreshToken': credential},
+          options: Options(receiveTimeout: const Duration(seconds: 3)),
+        );
+      } on DioException {
+        // Offline logout still clears device credentials.
+      }
+    }
+  }
+
+  Future<void> _expireSession() async {
+    try {
+      await Future.wait([_clearCredentials(), localStorage.clearSessionMode()]);
     } catch (_) {
       // An unavailable local store must not keep a rejected session active.
     }
@@ -112,19 +218,22 @@ class AuthProvider extends ChangeNotifier {
     if (await _storage.read(key: tokenStorageKey) != null) {
       await _storage.delete(key: tokenStorageKey);
     }
+    if (await _storage.read(key: _refreshStorageKey) != null) {
+      await _storage.delete(key: _refreshStorageKey);
+    }
   }
 
   Future<AuthStatus> restoreSession() async {
     final savedMode = await localStorage.sessionMode();
     if (savedMode == 'guest') {
-      token = null;
       userId = null;
-      await _deleteStoredToken();
+      await _clearCredentials();
       status = AuthStatus.guest;
       notifyListeners();
       return status;
     }
-    token = await _storage.read(key: tokenStorageKey);
+    token = _initialAccessToken = await _storage.read(key: tokenStorageKey);
+    _refreshToken = await _storage.read(key: _refreshStorageKey);
     if (token != null) {
       try {
         final me = Map<String, dynamic>.from(
@@ -147,9 +256,8 @@ class AuthProvider extends ChangeNotifier {
           notifyListeners();
           return status;
         }
-        token = null;
         userId = null;
-        await _deleteStoredToken();
+        await _clearCredentials();
         await localStorage.clearSessionMode();
       }
     }
@@ -161,12 +269,11 @@ class AuthProvider extends ChangeNotifier {
   }
 
   Future<void> continueAsGuest() async {
-    token = null;
     userId = null;
     needsProfile = false;
     needsEmailVerification = false;
     email = null;
-    await _deleteStoredToken();
+    await _clearCredentials(revoke: true);
     await localStorage.saveSessionMode('guest');
     status = AuthStatus.guest;
     error = null;
@@ -194,15 +301,7 @@ class AuthProvider extends ChangeNotifier {
         },
       );
       final data = AuthResponse.fromJson(Map<String, dynamic>.from(r.data));
-      token = data.accessToken;
-      needsProfile = data.needsProfile;
-      needsEmailVerification = data.needsEmailVerification;
-      verificationRequired = data.verificationRequired;
-      this.email = data.email;
-      userId = data.userId;
-      await _storage.write(key: tokenStorageKey, value: token);
-      await localStorage.saveSessionMode('authenticated');
-      status = AuthStatus.authenticated;
+      await _saveSignIn(data);
       notifyListeners();
       return data;
     } catch (e) {
@@ -262,15 +361,7 @@ class AuthProvider extends ChangeNotifier {
       final data = AuthResponse.fromJson(
         Map<String, dynamic>.from(response.data),
       );
-      token = data.accessToken;
-      needsProfile = data.needsProfile;
-      needsEmailVerification = data.needsEmailVerification;
-      verificationRequired = data.verificationRequired;
-      email = data.email;
-      userId = data.userId;
-      await _storage.write(key: tokenStorageKey, value: token);
-      await localStorage.saveSessionMode('authenticated');
-      status = AuthStatus.authenticated;
+      await _saveSignIn(data);
       return data;
     } catch (e) {
       error = e is StateError ? e.message.toString() : message(e);
@@ -286,11 +377,11 @@ class AuthProvider extends ChangeNotifier {
     submitting = true;
     error = null;
     notifyListeners();
-    final owner = token;
+    final owner = sessionOwner;
     try {
       _requireGoogleTransport();
       final idToken = await GoogleAuthService.instance.idToken();
-      if (idToken == null || token != owner) return false;
+      if (idToken == null || sessionOwner != owner) return false;
       await dio.post(
         '/api/auth/google/link',
         data: {'idToken': idToken, 'currentPassword': password},
@@ -329,13 +420,12 @@ class AuthProvider extends ChangeNotifier {
   }
 
   Future<void> logout() async {
+    await _clearCredentials(revoke: true);
     await GoogleAuthService.instance.signOut();
-    token = null;
     needsProfile = false;
     needsEmailVerification = false;
     email = null;
     userId = null;
-    await _deleteStoredToken();
     await localStorage.clearSessionMode();
     status = AuthStatus.unauthenticated;
     notifyListeners();

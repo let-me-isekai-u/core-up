@@ -284,6 +284,49 @@ void main() {
     );
   });
 
+  test(
+    'an expired restored JWT rotates once and keeps the same account scope',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      FlutterSecureStorage.setMockInitialValues({
+        'access_token': 'old-access',
+        'access_token_refresh': 'old-refresh',
+      });
+      final auth = AuthProvider(LocalStorageService());
+      final adapter = _Adapter((request) {
+        if (request.path == '/api/auth/refresh') {
+          expect(request.data, {'refreshToken': 'old-refresh'});
+          return _json({
+            'userId': 'existing-account',
+            'email': 'fixture@example.invalid',
+            'accessToken': 'new-access',
+            'refreshToken': 'new-refresh',
+          });
+        }
+        if (request.path == '/api/auth/me') {
+          return request.headers['Authorization'] == 'Bearer new-access'
+              ? _json({'id': 'existing-account'})
+              : _json({}, 401);
+        }
+        throw StateError('Unexpected path: ${request.path}');
+      });
+      auth.dio.httpClientAdapter = adapter;
+      expect(await auth.restoreSession(), AuthStatus.authenticated);
+      expect(auth.token, 'new-access');
+      expect(auth.sessionOwner, 'old-access');
+      expect(auth.userId, 'existing-account');
+      expect(
+        await const FlutterSecureStorage().read(key: 'access_token_refresh'),
+        'new-refresh',
+      );
+      expect(
+        adapter.requests.where((r) => r.path == '/api/auth/refresh'),
+        hasLength(1),
+      );
+      auth.dispose();
+    },
+  );
+
   testWidgets(
     'nutrition without consent offers the survey and never posts guidance',
     (tester) async {

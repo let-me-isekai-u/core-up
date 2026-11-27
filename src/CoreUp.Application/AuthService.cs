@@ -9,7 +9,7 @@ namespace CoreUp.Application;
 public sealed class AuthService(
     IApplicationDbContext db,
     IPasswordHasher<User> passwordHasher,
-    IJwtTokenService jwtTokens,
+    RefreshSessionService sessions,
     AccountSecurityService? security = null,
     IConfiguration? configuration = null)
 {
@@ -40,7 +40,7 @@ public sealed class AuthService(
         }
 
         if (security is not null && user.VerificationRequired) await security.SendVerificationAsync(user.Id, ct);
-        return new AuthResponse(user.Id, user.Email, jwtTokens.Create(user), true, user.VerificationRequired && !user.EmailVerified, user.VerificationRequired);
+        return await sessions.IssueAsync(user, ct);
     }
 
     public async Task<AuthResponse> LoginAsync(LoginRequest request, CancellationToken ct)
@@ -49,7 +49,7 @@ public sealed class AuthService(
         var user = await db.Users.Include(x => x.Profile).SingleOrDefaultAsync(x => x.NormalizedUsername == username, ct)
             ?? throw new AppException(401, "Tên tài khoản hoặc mật khẩu không đúng.");
 
-        if (string.IsNullOrEmpty(user.PasswordHash))
+        if (user.AccountState != "Active" || string.IsNullOrEmpty(user.PasswordHash))
             throw new AppException(401, "Tên tài khoản hoặc mật khẩu không đúng.");
         var result = passwordHasher.VerifyHashedPassword(user, user.PasswordHash, request.Password);
         if (result == PasswordVerificationResult.Failed)
@@ -67,6 +67,6 @@ public sealed class AuthService(
             try { await security.SendVerificationAsync(user.Id, ct); }
             catch (AppException ex) when (ex.StatusCode is 429 or 409 or 503) { }
         }
-        return new AuthResponse(user.Id, user.Email, jwtTokens.Create(user), user.Profile is null, user.VerificationRequired && !user.EmailVerified, user.VerificationRequired);
+        return await sessions.IssueAsync(user, ct);
     }
 }

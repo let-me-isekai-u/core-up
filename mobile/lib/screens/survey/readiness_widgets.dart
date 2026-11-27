@@ -37,7 +37,7 @@ class _SurveyPromptGateState extends State<SurveyPromptGate> {
     final tier = entitlement.loaded
         ? (entitlement.hasPremium ? 'Premium' : 'Free')
         : null;
-    final key = '${auth.token}:$tier';
+    final key = '${auth.sessionOwner}:$tier';
     final stale =
         readiness.data == null ||
         (tier != null && readiness.data!.tier != tier);

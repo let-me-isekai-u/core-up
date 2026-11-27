@@ -18,6 +18,7 @@ public sealed class CoreUpDbContext(DbContextOptions<CoreUpDbContext> options)
     public DbSet<SurveyDraft> SurveyDrafts => Set<SurveyDraft>();
     public DbSet<CoreCalendarDay> CoreCalendarDays => Set<CoreCalendarDay>();
 
+    public DbSet<RefreshSession> RefreshSessions => Set<RefreshSession>();
     public DbSet<EmailChallenge> EmailChallenges => Set<EmailChallenge>();
     public DbSet<User> Users => Set<User>();
     public DbSet<UserProfile> UserProfiles => Set<UserProfile>();
@@ -54,6 +55,15 @@ public sealed class CoreUpDbContext(DbContextOptions<CoreUpDbContext> options)
             entity.Property(x => x.PasswordHash).HasMaxLength(1000);
             entity.Property(x => x.Role).HasConversion<string>().HasMaxLength(16).HasDefaultValue(ApplicationRole.User);
             entity.HasIndex(x => x.Email).IsUnique();
+        });
+
+        modelBuilder.Entity<RefreshSession>(entity =>
+        {
+            entity.ToTable("refresh_sessions");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.TokenHash).HasMaxLength(64).IsConcurrencyToken();
+            entity.HasIndex(x => x.TokenHash).IsUnique();
+            entity.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<EmailChallenge>(entity =>

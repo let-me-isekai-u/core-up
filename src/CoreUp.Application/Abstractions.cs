@@ -12,6 +12,7 @@ public interface IApplicationDbContext
     DbSet<SurveyDraft> SurveyDrafts { get; }
     DbSet<CoreCalendarDay> CoreCalendarDays { get; }
     DbSet<EmailChallenge> EmailChallenges { get; }
+    DbSet<RefreshSession> RefreshSessions { get; }
     DbSet<UserProfile> UserProfiles { get; }
     DbSet<Exercise> Exercises { get; }
     DbSet<WorkoutPlan> WorkoutPlans { get; }

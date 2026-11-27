@@ -13,9 +13,6 @@ class GoogleAuthService {
   Future<void> _initialize() async {
     const server = String.fromEnvironment('GOOGLE_SERVER_CLIENT_ID');
     const ios = String.fromEnvironment('GOOGLE_IOS_CLIENT_ID');
-    const iosConfigured = bool.fromEnvironment(
-      'GOOGLE_IOS_URL_SCHEME_CONFIGURED',
-    );
     if (kIsWeb ||
         (defaultTargetPlatform != TargetPlatform.iOS &&
             defaultTargetPlatform != TargetPlatform.android)) {
@@ -23,24 +20,16 @@ class GoogleAuthService {
         'Google Sign-In chỉ hỗ trợ iOS và Android trong Core-Up.',
       );
     }
-    if (server.isEmpty) {
+    final isIos = defaultTargetPlatform == TargetPlatform.iOS;
+    if (!isIos && server.isEmpty) {
       throw StateError(
-        'Thiếu GOOGLE_SERVER_CLIENT_ID khi launch Flutter. Cần OAuth Web Client ID.',
+        'Google Sign-In trên Android cần OAuth Android Client, SHA-1 và GOOGLE_SERVER_CLIENT_ID.',
       );
     }
-    if (defaultTargetPlatform == TargetPlatform.iOS && ios.isEmpty) {
-      throw StateError(
-        'Thiếu GOOGLE_IOS_CLIENT_ID khi launch Flutter. Cần OAuth iOS Client ID khớp Bundle ID.',
-      );
-    }
-    if (defaultTargetPlatform == TargetPlatform.iOS && !iosConfigured) {
-      throw StateError(
-        'Chưa xác nhận callback iOS. Cấu hình reversed URL scheme trong Info.plist rồi truyền GOOGLE_IOS_URL_SCHEME_CONFIGURED=true.',
-      );
-    }
+    // On iOS the SDK reads GIDClientID and GIDServerClientID from Info.plist.
     await GoogleSignIn.instance.initialize(
-      clientId: defaultTargetPlatform == TargetPlatform.iOS ? ios : null,
-      serverClientId: server,
+      clientId: isIos && ios.isNotEmpty ? ios : null,
+      serverClientId: server.isNotEmpty ? server : null,
     );
     _events ??= GoogleSignIn.instance.authenticationEvents.listen(
       (event) {

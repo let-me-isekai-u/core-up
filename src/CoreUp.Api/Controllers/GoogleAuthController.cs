@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.RateLimiting;
 namespace CoreUp.Api.Controllers;
 [Route("api/auth/google")]
 [EnableRateLimiting("auth")]
+[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class GoogleAuthController(GoogleIdentityService google) : ApiControllerBase
 {
     [AllowAnonymous, HttpPost]

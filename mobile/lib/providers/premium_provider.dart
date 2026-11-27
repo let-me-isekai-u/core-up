@@ -16,10 +16,11 @@ class PremiumProvider extends ChangeNotifier {
   int _calendarRequest = 0, _checkInsRequest = 0, _reminderRequest = 0;
 
   String? get _requestOwner =>
-      api.isAuthenticated && api.token == _owner ? _owner : null;
+      api.isAuthenticated && api.sessionOwner == _owner ? _owner : null;
   bool _owns(String owner) => _requestOwner == owner;
-  Options _asOwner(String owner) =>
-      Options(headers: {'Authorization': 'Bearer $owner'});
+  Options _asOwner(String owner) => Options(
+    headers: {'Authorization': 'Bearer ${_owns(owner) ? api.token : owner}'},
+  );
 
   List<PremiumCheckIn> checkIns = [];
   bool checkInsLoaded = false;
@@ -34,7 +35,7 @@ class PremiumProvider extends ChangeNotifier {
   String? calendarError, checkInError, reminderError, error;
 
   void syncAccount() {
-    final owner = api.isAuthenticated ? api.token : null;
+    final owner = api.isAuthenticated ? api.sessionOwner : null;
     if (_owner == owner) return;
     _owner = owner;
     checkIns = [];

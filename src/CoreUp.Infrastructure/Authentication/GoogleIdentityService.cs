@@ -54,7 +54,7 @@ public sealed class GoogleTokenVerifier(IConfiguration config) : IGoogleTokenVer
 }
 
 public sealed class GoogleIdentityService(CoreUpDbContext db, IGoogleTokenVerifier verifier,
-    IJwtTokenService tokens, IPasswordHasher<User> passwords, AccountSecurityService security)
+    RefreshSessionService sessions, IPasswordHasher<User> passwords, AccountSecurityService security)
 {
     public async Task<AuthResponse> SignInAsync(string token, CancellationToken ct)
     {
@@ -85,7 +85,7 @@ public sealed class GoogleIdentityService(CoreUpDbContext db, IGoogleTokenVerifi
             try { await security.SendVerificationAsync(user.Id, ct); }
             catch (AppException ex) when (ex.StatusCode is 409 or 429 or 503) { }
         }
-        return new(user.Id, user.Email, tokens.Create(user), user.Profile == null, !user.EmailVerified, user.VerificationRequired);
+        return await sessions.IssueAsync(user, ct);
     }
 
     public async Task LinkAsync(Guid userId, GoogleLinkRequest request, CancellationToken ct)

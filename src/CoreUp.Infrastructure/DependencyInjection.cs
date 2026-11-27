@@ -32,7 +32,13 @@ public static class DependencyInjection
 
         services.AddDbContext<CoreUpDbContext>(options => options.UseNpgsql(connectionString));
         services.AddScoped<IApplicationDbContext>(sp => sp.GetRequiredService<CoreUpDbContext>());
-        services.Configure<SmtpOptions>(configuration.GetSection("Smtp"));
+        services.AddOptions<SmtpOptions>().Bind(configuration.GetSection("Smtp"))
+            .Validate(options => !string.Equals(options.Host, "smtp.gmail.com", StringComparison.OrdinalIgnoreCase) ||
+                (options.Port == 587 && options.EnableSsl && !string.IsNullOrWhiteSpace(options.Username) &&
+                 !string.IsNullOrWhiteSpace(options.Password) &&
+                 string.Equals(options.Username, options.From, StringComparison.OrdinalIgnoreCase)),
+                "Gmail SMTP requires port 587, STARTTLS, local credentials, and a matching From address.")
+            .ValidateOnStart();
         services.AddSingleton<SmtpEmailSender>();
         services.AddSingleton<IEmailSender>(sp => sp.GetRequiredService<SmtpEmailSender>());
         services.AddHostedService(sp => sp.GetRequiredService<SmtpEmailSender>());

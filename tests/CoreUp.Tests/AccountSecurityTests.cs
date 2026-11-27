@@ -102,6 +102,9 @@ public sealed class AccountSecurityTests
         await Verify(factory, c, user.Email);
         var oldToken = c.DefaultRequestHeaders.Authorization;
         using var anonymous = factory.CreateClient();
+        var originalSession = await Json(await anonymous.PostAsJsonAsync("/api/auth/login",
+            new { username = user.Name, password = "Password-123!" }));
+        var oldRefresh = originalSession.GetProperty("refreshToken").GetString();
         var unknown = await anonymous.PostAsJsonAsync("/api/auth/forgot-password", new { email = "unknown-"+Guid.NewGuid()+"@example.invalid" });
         var known = await anonymous.PostAsJsonAsync("/api/auth/forgot-password", new { email = user.Email });
         Assert.Equal(HttpStatusCode.Accepted, unknown.StatusCode);
@@ -126,6 +129,8 @@ public sealed class AccountSecurityTests
         Assert.Single(results, x => x.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Conflict);
         Assert.Equal(HttpStatusCode.Unauthorized, (await c.GetAsync("/api/exercises")).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await c.GetAsync("/api/auth/me")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.PostAsJsonAsync("/api/auth/refresh",
+            new { refreshToken = oldRefresh })).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.PostAsJsonAsync("/api/auth/login", new { username = user.Name, password = "Password-123!" })).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await anonymous.PostAsJsonAsync("/api/auth/login", new { username = user.Name, password = "NewPassword-456!" })).StatusCode);
         Assert.Contains(mail.Messages, x => x.Recipient == user.Email && x.Subject.Contains("mật khẩu đã thay đổi"));

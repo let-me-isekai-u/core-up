@@ -12,7 +12,7 @@ class ProfileProvider extends ChangeNotifier {
   int _request = 0;
   String? error, _owner;
 
-  String get _account => '${api.status.name}:${api.token}';
+  String get _account => '${api.status.name}:${api.sessionOwner}';
   bool _isCurrent(String? owner, int request) =>
       owner == _owner && owner == _account && request == _request;
 

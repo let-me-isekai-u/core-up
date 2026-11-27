@@ -158,7 +158,8 @@ public sealed class UsernameAuthenticationTests
             Assert.Equal(hash, legacy.PasswordHash);
             Assert.Equal("Active", legacy.AccountState);
             Assert.Equal(ApplicationRole.User, legacy.Role);
-            var service = new CoreUp.Application.AuthService(db, new PasswordHasher<User>(), new TestTokens());
+            var service = new CoreUp.Application.AuthService(db, new PasswordHasher<User>(),
+                new CoreUp.Application.RefreshSessionService(db, new TestTokens(), TimeProvider.System));
             var restored = await service.LoginAsync(new CoreUp.Application.LoginRequest { Username = legacy.Username.ToUpperInvariant(), Password = "OldPassword-123!" }, default);
             Assert.Equal(id, restored.UserId);
             Assert.False(restored.NeedsProfile);

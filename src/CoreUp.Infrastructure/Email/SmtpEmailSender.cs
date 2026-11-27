@@ -45,6 +45,7 @@ public sealed class SmtpEmailSender(IOptions<SmtpOptions> options, ILogger<SmtpE
                     if (!string.IsNullOrEmpty(settings.Username)) smtp.Credentials = new NetworkCredential(settings.Username, settings.Password);
                     using var mail = new MailMessage(settings.From, message.Recipient, message.Subject, message.Body);
                     await smtp.SendMailAsync(mail, stoppingToken);
+                    logger.LogDebug("SMTP server accepted a message for delivery.");
                     break;
                 }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }

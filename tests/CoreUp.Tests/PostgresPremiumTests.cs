@@ -299,7 +299,10 @@ public sealed partial class PostgresCoreCatalogTests
     public async Task Google_ConfigurationCollisionExplicitLinkAndDisabledAccount()
     {
         await using var baseFactory = Factory();
-        using var unconfigured = baseFactory.CreateClient();
+        await using var noAudiences = baseFactory.WithWebHostBuilder(builder =>
+            builder.ConfigureAppConfiguration((_, config) =>
+                config.AddInMemoryCollection(new Dictionary<string, string?> { ["Google:ClientIds:0"] = "" })));
+        using var unconfigured = noAudiences.CreateClient();
         Assert.Equal(HttpStatusCode.ServiceUnavailable, (await unconfigured.PostAsJsonAsync("/api/auth/google",
             new { idToken = "invalid" })).StatusCode);
         var verifier = new VerifiedGoogleFixture();
@@ -320,6 +323,36 @@ public sealed partial class PostgresCoreCatalogTests
             currentPassword = password })).StatusCode);
         var signedIn = await Json(await client.PostAsJsonAsync("/api/auth/google", new { idToken = "fixture" }));
         Assert.Equal(user.Id, signedIn.GetProperty("userId").GetGuid());
+        Grant(db, user);
+        await db.SaveChangesAsync();
+        var firstRefresh = signedIn.GetProperty("refreshToken").GetString();
+        var rotated = await Json(await client.PostAsJsonAsync("/api/auth/refresh", new { refreshToken = firstRefresh }));
+        Assert.Equal(user.Id, rotated.GetProperty("userId").GetGuid());
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.PostAsJsonAsync("/api/auth/refresh",
+            new { refreshToken = firstRefresh })).StatusCode);
+        var nextRefresh = rotated.GetProperty("refreshToken").GetString();
+        Assert.NotEqual(firstRefresh, nextRefresh);
+        client.DefaultRequestHeaders.Authorization = new("Bearer", rotated.GetProperty("accessToken").GetString());
+        Assert.True((await Json(await client.GetAsync("/api/account/entitlement"))).GetProperty("hasPremium").GetBoolean());
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsJsonAsync("/api/auth/logout",
+            new { refreshToken = nextRefresh })).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.PostAsJsonAsync("/api/auth/refresh",
+            new { refreshToken = nextRefresh })).StatusCode);
+
+        var googleEmail = $"{Guid.NewGuid():N}@gmail.com";
+        verifier.Payload = new() { Subject = Guid.NewGuid().ToString("N"), Email = googleEmail, EmailVerified = true };
+        var googleAccount = await Json(await client.PostAsJsonAsync("/api/auth/google", new { idToken = "fixture" }));
+        var googleAgain = await Json(await client.PostAsJsonAsync("/api/auth/google", new { idToken = "fixture" }));
+        Assert.Equal(googleAccount.GetProperty("userId").GetGuid(), googleAgain.GetProperty("userId").GetGuid());
+        var reset = await Json(await client.PostAsJsonAsync("/api/auth/forgot-password", new { email = googleEmail }));
+        var unknown = await Json(await client.PostAsJsonAsync("/api/auth/forgot-password", new { email = "missing@example.invalid" }));
+        Assert.Equal(unknown.GetRawText(), reset.GetRawText());
+        Assert.DoesNotContain(scope.ServiceProvider.GetRequiredService<TestEmailSender>().Messages, m => m.Recipient == googleEmail);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/auth/reset-password/verify",
+            new { email = googleEmail, code = "123456" })).StatusCode);
+
+        verifier.Payload = new() { Subject = await db.ExternalLogins.Where(x => x.UserId == user.Id)
+            .Select(x => x.ProviderSubject).SingleAsync(), Email = user.Email, EmailVerified = true };
         db.ChangeTracker.Clear();
         await db.Users.Where(x => x.Id == user.Id).ExecuteUpdateAsync(x => x.SetProperty(u => u.AccountState, "Disabled"));
         Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync("/api/auth/google", new { idToken = "fixture" })).StatusCode);

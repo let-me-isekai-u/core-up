@@ -20,7 +20,7 @@ class WorkoutProvider extends ChangeNotifier {
   String? error;
   String? _owner;
   void syncAccount() {
-    final owner = '${api.status.name}:${api.token}';
+    final owner = '${api.status.name}:${api.sessionOwner}';
     if (_owner == owner) return;
     _owner = owner;
     exercises = [];
@@ -181,6 +181,7 @@ class WorkoutProvider extends ChangeNotifier {
     final token = api.token;
     if (!api.isAuthenticated || token == null) return false;
     final owner = _owner;
+    final sessionOwner = api.sessionOwner;
     error = null;
     try {
       final response = await api.dio.post(
@@ -188,12 +189,12 @@ class WorkoutProvider extends ChangeNotifier {
         options: Options(headers: {'Authorization': 'Bearer $token'}),
         data: {'workoutPlanId': workoutPlanId, 'scheduleDayId': scheduleDayId},
       );
-      if (owner != _owner || token != api.token) return false;
+      if (owner != _owner || sessionOwner != api.sessionOwner) return false;
       session = Map<String, dynamic>.from(response.data);
       notifyListeners();
       return true;
     } catch (e) {
-      if (owner == _owner && token == api.token) {
+      if (owner == _owner && sessionOwner == api.sessionOwner) {
         error = _message(e);
         notifyListeners();
       }
@@ -206,12 +207,13 @@ class WorkoutProvider extends ChangeNotifier {
     final token = api.token;
     if (!api.isAuthenticated || token == null) return null;
     final owner = _owner;
+    final sessionOwner = api.sessionOwner;
     try {
       final response = await api.dio.get(
         '/api/workout-plans/$id',
         options: Options(headers: {'Authorization': 'Bearer $token'}),
       );
-      if (owner != _owner || token != api.token) return null;
+      if (owner != _owner || sessionOwner != api.sessionOwner) return null;
       return Map<String, dynamic>.from(response.data);
     } catch (e) {
       if (owner == _owner) error = _message(e);

@@ -17,7 +17,12 @@ public sealed class LoginRequest
     [Required, MaxLength(128)] public string Password { get; init; } = string.Empty;
 }
 
-public sealed record AuthResponse(Guid UserId, string Email, string AccessToken, bool NeedsProfile, bool NeedsEmailVerification = false, bool VerificationRequired = false);
+public sealed record AuthResponse(Guid UserId, string Email, string AccessToken, bool NeedsProfile, bool NeedsEmailVerification = false, bool VerificationRequired = false, string? RefreshToken = null);
+
+public sealed class RefreshSessionRequest
+{
+    [Required, StringLength(64, MinimumLength = 64)] public string RefreshToken { get; init; } = "";
+}
 
 public sealed class ProfileRequest
 {

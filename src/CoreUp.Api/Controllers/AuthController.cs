@@ -7,8 +7,9 @@ using Microsoft.AspNetCore.RateLimiting;
 namespace CoreUp.Api.Controllers;
 
 [EnableRateLimiting("auth")]
+[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 [Route("api/auth")]
-public sealed class AuthController(AuthService auth, AccountSecurityService security, IApplicationDbContext db) : ApiControllerBase
+public sealed class AuthController(AuthService auth, AccountSecurityService security, IApplicationDbContext db, RefreshSessionService sessions) : ApiControllerBase
 {
     [AllowAnonymous]
     [HttpPost("register")]
@@ -19,6 +20,19 @@ public sealed class AuthController(AuthService auth, AccountSecurityService secu
     [HttpPost("login")]
     public async Task<ActionResult<AuthResponse>> Login(LoginRequest request, CancellationToken ct) =>
         Ok(await auth.LoginAsync(request, ct));
+
+    [AllowAnonymous]
+    [HttpPost("refresh")]
+    public async Task<ActionResult<AuthResponse>> Refresh(RefreshSessionRequest request, CancellationToken ct) =>
+        Ok(await sessions.RotateAsync(request.RefreshToken, ct));
+
+    [AllowAnonymous]
+    [HttpPost("logout")]
+    public async Task<IActionResult> Logout(RefreshSessionRequest request, CancellationToken ct)
+    {
+        await sessions.RevokeAsync(request.RefreshToken, ct);
+        return NoContent();
+    }
 
     [Authorize]
     [HttpGet("me")]
