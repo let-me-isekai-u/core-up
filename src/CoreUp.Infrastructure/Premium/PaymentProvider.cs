@@ -17,6 +17,7 @@ public sealed class PremiumPaymentOptions
     public string? BankTransferReceivingAccount { get; set; }
     public string? BankTransferReceivingName { get; set; }
     public bool EnableDevelopmentSandbox { get; set; }
+    public string? SandboxDevelopmentDatabase { get; set; }
     public long SandboxPriceVnd { get; set; } = 10_000;
     public string SandboxWebhookKey { get; set; } = "";
     public string? SandboxReceiptDirectory { get; set; }

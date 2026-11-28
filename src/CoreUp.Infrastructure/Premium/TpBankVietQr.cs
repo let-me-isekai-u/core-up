@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Text;
-using QRCoder;
 
 namespace CoreUp.Infrastructure.Premium;
 
@@ -8,7 +7,7 @@ internal static class TpBankVietQr
 {
     // VietQR account transfer uses NAPAS ID A000000727 and service QRIBFTTA.
     // The receiving bank resolves the account holder; Core-Up displays the configured name.
-    public static byte[] Render(string accountNumber, long amount, string reference)
+    public static string Payload(string accountNumber, long amount, string reference)
     {
         const string tpBankBin = "970423";
         var account = Field("00", tpBankBin) + Field("01", accountNumber);
@@ -16,7 +15,7 @@ internal static class TpBankVietQr
         var payload = Field("00", "01") + Field("01", "12") + Field("38", transfer) +
             Field("53", "704") + Field("54", amount.ToString(CultureInfo.InvariantCulture)) + Field("58", "VN") +
             Field("62", Field("08", reference)) + "6304";
-        return PngByteQRCodeHelper.GetQRCode(payload + CalculateCrc(payload), QRCodeGenerator.ECCLevel.M, 8);
+        return payload + CalculateCrc(payload);
     }
 
     private static string Field(string id, string value) =>

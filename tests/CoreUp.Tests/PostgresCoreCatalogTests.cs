@@ -247,7 +247,13 @@ public sealed partial class PostgresCoreCatalogTests
         {
             builder.UseEnvironment("Development");
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(
-                new Dictionary<string, string?> { ["Auth:RequireRegistrationOtp"] = "true" }));
+                new Dictionary<string, string?>
+                {
+                    ["Auth:RequireRegistrationOtp"] = "true",
+                    ["Payment:EnableDevelopmentSandbox"] = "false",
+                    ["Payment:EnableInternalBankTransfer"] = "false",
+                    ["TingoSheet:EnableOrderReview"] = "false"
+                }));
             builder.ConfigureServices(services =>
             {
                 services.Configure<OtpOptions>(o => o.Key = "test-only-otp-secret-32-bytes-not-for-production");

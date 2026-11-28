@@ -5,6 +5,7 @@ using CoreUp.Domain;
 using CoreUp.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Npgsql;
 using QRCoder;
@@ -13,14 +14,15 @@ namespace CoreUp.Infrastructure.Premium;
 
 public sealed record PaymentOrderResponse(Guid Id, string Provider, string Product, long Amount,
     string Currency, string Status, DateTime ExpiresAtUtc, string? CheckoutUrl, DateTime? VerifiedAtUtc,
-    string? TransferReference, BankTransferInstructions? Transfer, string? SandboxQrPath);
+    string? TransferReference, BankTransferInstructions? Transfer, string? SandboxQrPath, string? QrPayload);
 public sealed record BankTransferInstructions(string Bank, string Account, string AccountName, string QrPath);
 public sealed record PaymentOfferResponse(bool Available, string Mode, long? Amount, int? EntitlementDays,
     PaymentOrderResponse? OpenOrder);
 
 public sealed class PremiumPaymentService(CoreUpDbContext db, TimeProvider clock, IHostEnvironment environment,
     IOptions<PremiumPaymentOptions> options, IPremiumPaymentProvider provider,
-    IEnumerable<IPremiumBankTransferSource> bankSources, ITingoSheetOrderReview sheetReview)
+    IEnumerable<IPremiumBankTransferSource> bankSources, ITingoSheetOrderReview sheetReview,
+    ILogger<PremiumPaymentService> logger)
 {
     private const string BankProvider = "TpBankTransfer";
     private const string ReceivingBank = "TPBank";
@@ -33,6 +35,12 @@ public sealed class PremiumPaymentService(CoreUpDbContext db, TimeProvider clock
         if (mode is null)
         {
             if (!environment.IsDevelopment()) return new(false, "Unavailable", null, null, null);
+            var connection = new NpgsqlConnectionStringBuilder(db.Database.GetConnectionString());
+            logger.LogInformation(
+                "Premium checkout unavailable. Local database: {LocalDatabase}, sandbox enabled: {SandboxEnabled}, sandbox database allowed: {SandboxDatabase}, sandbox key configured: {SandboxKeyConfigured}, bank checkout requested: {BankRequested}, verified bank source: {VerifiedBankSource}",
+                IsLocalDatabase(connection), options.Value.EnableDevelopmentSandbox, IsSandboxDatabase(connection.Database),
+                Encoding.UTF8.GetByteCount(options.Value.SandboxWebhookKey) >= 32, options.Value.EnableInternalBankTransfer,
+                bankSources.Count() == 1 && BankSource().CanVerifyTransactions);
             var reviewOrder = BankReviewEnabled() && !await HasPremium(userId, now, ct)
                 ? await DisplayOrder(userId, BankProvider, now, ct) : null;
             return new(false, "Unavailable", options.Value.BankTransferPriceVnd, options.Value.BankTransferEntitlementDays,
@@ -105,14 +113,9 @@ public sealed class PremiumPaymentService(CoreUpDbContext db, TimeProvider clock
             order.ProviderOrderReference is not { } reference)
             throw new AppException(404, "QR của đơn không còn khả dụng.");
 
-        if (order.Provider == provider.Name)
-        {
-            // This payload cannot be used for a bank transfer and has no confirmation action.
-            return PngByteQRCodeHelper.GetQRCode($"COREUP-SANDBOX:{reference}", QRCodeGenerator.ECCLevel.M, 8);
-        }
-        if (order.Provider != BankProvider || order.ReceivingAccount is not { } account)
-            throw new AppException(404, "QR của đơn không còn khả dụng.");
-        return TpBankVietQr.Render(account, order.Amount, reference);
+        var payload = QrPayload(order, reference)
+            ?? throw new AppException(404, "QR của đơn không còn khả dụng.");
+        return PngByteQRCodeHelper.GetQRCode(payload, QRCodeGenerator.ECCLevel.M, 8);
     }
 
     public Task<PaymentOrderResponse> CancelAsync(Guid userId, Guid id, CancellationToken ct) =>
@@ -330,7 +333,7 @@ public sealed class PremiumPaymentService(CoreUpDbContext db, TimeProvider clock
         if (!environment.IsDevelopment()) return null; // Internal checkout only.
         var settings = options.Value;
         var connection = new NpgsqlConnectionStringBuilder(db.Database.GetConnectionString());
-        if (connection.Host is not ("localhost" or "127.0.0.1" or "::1")) return null;
+        if (!IsLocalDatabase(connection)) return null;
         if (settings.EnableInternalBankTransfer)
             return bankSources.Count() == 1 && BankSource().CanVerifyTransactions && settings.BankTransferPriceVnd is > 0 and <= 9_999_999_999_999 &&
                 settings.BankTransferEntitlementDays is > 0 and <= 3650 && settings.BankTransferOrderMinutes is > 0 and <= 1440 &&
@@ -344,16 +347,24 @@ public sealed class PremiumPaymentService(CoreUpDbContext db, TimeProvider clock
 
     private IPremiumBankTransferSource BankSource() => bankSources.Single();
 
+    private static bool IsLocalDatabase(NpgsqlConnectionStringBuilder connection) =>
+        connection.Host is "localhost" or "127.0.0.1" or "::1";
+
+    private bool IsSandboxDatabase(string? database) =>
+        database is not null &&
+        (database.StartsWith("coreup_test_", StringComparison.Ordinal) ||
+         database.StartsWith("coreup_demo_", StringComparison.Ordinal) &&
+         string.Equals(database, options.Value.SandboxDevelopmentDatabase, StringComparison.Ordinal));
+
     private bool SandboxEnabled(NpgsqlConnectionStringBuilder connection) =>
-        environment.IsDevelopment() && connection.Host is ("localhost" or "127.0.0.1" or "::1") &&
-        connection.Database?.StartsWith("coreup_test_", StringComparison.Ordinal) == true &&
+        environment.IsDevelopment() && IsLocalDatabase(connection) && IsSandboxDatabase(connection.Database) &&
         options.Value.EnableDevelopmentSandbox && options.Value.SandboxPriceVnd > 0 &&
         Encoding.UTF8.GetByteCount(options.Value.SandboxWebhookKey) >= 32;
 
     private void EnsureSandbox()
     {
         if (!SandboxEnabled(new NpgsqlConnectionStringBuilder(db.Database.GetConnectionString())))
-            throw new AppException(503, "Thanh toán sandbox chỉ khả dụng trên database kiểm thử đã cấu hình.");
+            throw new AppException(503, "Thanh toán mô phỏng tạm thời chưa khả dụng.");
     }
 
     private static PaymentOrderResponse Map(PremiumPaymentOrder order, DateTime now, bool showTransfer = true)
@@ -364,8 +375,17 @@ public sealed class PremiumPaymentService(CoreUpDbContext db, TimeProvider clock
             ? new BankTransferInstructions(ReceivingBank, account, name, $"/api/premium/payments/orders/{order.Id}/qr") : null;
         var sandboxQrPath = showTransfer && status == "Pending" && order.Provider == "LocalSandbox"
             ? $"/api/premium/payments/orders/{order.Id}/qr" : null;
+        var qrPayload = (transfer is not null || sandboxQrPath is not null) && order.ProviderOrderReference is { } reference
+            ? QrPayload(order, reference) : null;
         return new(order.Id, order.Provider, order.Product, order.Amount, order.Currency,
             status, order.ExpiresAtUtc, order.Provider == BankProvider ? null : order.CheckoutUrl, order.VerifiedAtUtc,
-            order.ProviderOrderReference, transfer, sandboxQrPath);
+            order.ProviderOrderReference, transfer, sandboxQrPath, qrPayload);
     }
+
+    private static string? QrPayload(PremiumPaymentOrder order, string reference) => order.Provider switch
+    {
+        "LocalSandbox" => $"COREUP-SANDBOX:{reference}",
+        BankProvider when order.ReceivingAccount is { } account => TpBankVietQr.Payload(account, order.Amount, reference),
+        _ => null
+    };
 }

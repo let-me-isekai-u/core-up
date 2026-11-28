@@ -15,6 +15,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Configuration;
+using Npgsql;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace CoreUp.Tests;
@@ -186,6 +187,31 @@ public sealed partial class PostgresCoreCatalogTests
     }
 
     [PostgresFact]
+    public async Task SandboxPayment_RequiresExactOptInForDemoDatabase()
+    {
+        await using var baseFactory = Factory();
+        await using var factory = baseFactory.WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services => services.Configure<PremiumPaymentOptions>(options =>
+            {
+                options.EnableDevelopmentSandbox = true;
+                options.SandboxWebhookKey = SandboxKey;
+                options.SandboxDevelopmentDatabase = "coreup_demo_opted_in";
+            })));
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<CoreUpDbContext>();
+        var connection = new NpgsqlConnectionStringBuilder(db.Database.GetConnectionString())
+        {
+            Database = "coreup_demo_other"
+        };
+        db.Database.SetConnectionString(connection.ConnectionString);
+        var payments = scope.ServiceProvider.GetRequiredService<PremiumPaymentService>();
+
+        var offer = await payments.GetOfferAsync(Guid.NewGuid(), default);
+        Assert.False(offer.Available);
+        Assert.Equal("Unavailable", offer.Mode);
+    }
+
+    [PostgresFact]
     public async Task SandboxPayment_RequiresVerifiedMatchingReceiptAndGrantsOnce()
     {
         await using var baseFactory = Factory();
@@ -213,6 +239,7 @@ public sealed partial class PostgresCoreCatalogTests
         Assert.Matches("^CUP[A-F0-9]{20}$", reference);
         Assert.Equal(10_000, order.GetProperty("amount").GetInt64());
         Assert.Equal(JsonValueKind.Null, order.GetProperty("transfer").ValueKind);
+        Assert.Equal($"COREUP-SANDBOX:{reference}", order.GetProperty("qrPayload").GetString());
         var qrPath = order.GetProperty("sandboxQrPath").GetString();
         var png = await client.GetByteArrayAsync(qrPath);
         Assert.Equal(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }, png[..8]);
@@ -352,7 +379,10 @@ public sealed partial class PostgresCoreCatalogTests
         }
         var confirmations = await Task.WhenAll(Confirm(), Confirm());
         Assert.All(confirmations, result => Assert.Equal("Paid", result.Status));
-        Assert.Equal("Paid", (await Json(await client.PostAsync($"{path}/{id}/reconcile", null))).GetProperty("status").GetString());
+        var paid = await Json(await client.PostAsync($"{path}/{id}/reconcile", null));
+        Assert.Equal("Paid", paid.GetProperty("status").GetString());
+        Assert.Equal(JsonValueKind.Null, paid.GetProperty("qrPayload").ValueKind);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsync(path, null)).StatusCode);
         var entitlement = await Json(await client.GetAsync("/api/account/entitlement"));
         Assert.True(entitlement.GetProperty("hasPremium").GetBoolean());
         Assert.Equal(clock.GetUtcNow().AddDays(30), entitlement.GetProperty("expiresAt").GetDateTimeOffset());
@@ -410,6 +440,7 @@ public sealed partial class PostgresCoreCatalogTests
         Assert.Equal(HttpStatusCode.ServiceUnavailable, (await client.PostAsync(path + "/orders", null)).StatusCode);
         var document = await Json(await client.GetAsync($"{path}/orders/{order.Id}"));
         Assert.Equal(JsonValueKind.Null, document.GetProperty("transfer").ValueKind);
+        Assert.Equal(JsonValueKind.Null, document.GetProperty("qrPayload").ValueKind);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, (await client.GetAsync($"{path}/orders/{order.Id}/qr")).StatusCode);
         var result = await Json(await client.PostAsync($"{path}/orders/{order.Id}/reconcile", null));
         Assert.Equal("Pending", result.GetProperty("status").GetString());
@@ -540,6 +571,11 @@ public sealed partial class PostgresCoreCatalogTests
         Assert.Equal(10_000, order.GetProperty("amount").GetInt64());
         Assert.Equal(clock.GetUtcNow().AddMinutes(15), order.GetProperty("expiresAtUtc").GetDateTimeOffset());
         Assert.Matches("^CUP[A-F0-9]{20}$", order.GetProperty("transferReference").GetString()!);
+        var payload = order.GetProperty("qrPayload").GetString()!;
+        Assert.Contains("0006970423", payload);
+        Assert.Contains("540510000", payload);
+        Assert.Contains("0823" + order.GetProperty("transferReference").GetString(), payload);
+        Assert.Matches("6304[0-9A-F]{4}$", payload);
         var qrPath = transfer.GetProperty("qrPath").GetString();
         var qr = await first.GetAsync(qrPath);
         Assert.Equal(HttpStatusCode.OK, qr.StatusCode);

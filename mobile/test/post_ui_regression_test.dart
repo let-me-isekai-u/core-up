@@ -18,6 +18,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _Adapter implements HttpClientAdapter {
@@ -558,8 +559,18 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(upgrade);
       await tester.pumpAndSettle();
-      expect(find.text('Nâng cấp Core-Up Premium'), findsOneWidget);
-      expect(find.textContaining('hiện chưa mở'), findsOneWidget);
+      expect(find.text('Thanh toán tạm thời chưa khả dụng'), findsOneWidget);
+      expect(find.text('Vui lòng thử lại sau.'), findsOneWidget);
+      expect(find.textContaining('Development'), findsNothing);
+      await tester.tap(find.text('Thử lại'));
+      await tester.pumpAndSettle();
+      expect(
+        adapter.requests.where((r) => r.path == '/api/premium/payments/offer'),
+        hasLength(2),
+      );
+      // Unavailable checkout never shows a price or a QR.
+      expect(find.textContaining('₫'), findsNothing);
+      expect(find.textContaining('Quét bằng ứng dụng'), findsNothing);
       expect(
         find.textContaining(RegExp('demo', caseSensitive: false)),
         findsNothing,
@@ -722,23 +733,24 @@ void main() {
   testWidgets(
     'Premium checkout stays pending until reconcile then refreshes the entitlement',
     (tester) async {
-      await tester.binding.setSurfaceSize(const Size(800, 1000));
+      await tester.binding.setSurfaceSize(const Size(414, 896));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       final auth = _signedIn();
       final entitlement = EntitlementProvider(auth);
       var premium = false;
       var payment = 'Pending';
+      var createRequests = 0;
       Map<String, Object> order() => {
         'id': 'fixture-order',
         'status': payment,
+        'provider': 'LocalSandbox',
         'amount': 1000,
         'expiresAtUtc': DateTime.now()
             .add(const Duration(minutes: 10))
             .toUtc()
             .toIso8601String(),
         'transferReference': 'FIXTURE',
-        if (payment == 'Pending')
-          'sandboxQrPath': '/api/premium/payments/orders/fixture-order/qr',
+        if (payment == 'Pending') 'qrPayload': 'COREUP-SANDBOX:FIXTURE',
       };
       final adapter = _Adapter((request) {
         return switch (request.path) {
@@ -748,17 +760,12 @@ void main() {
             'amount': 1000,
             'entitlementDays': 30,
           }),
-          '/api/premium/payments/orders' => _json(order(), 201),
-          '/api/premium/payments/orders/fixture-order/qr' =>
-            ResponseBody.fromBytes(
-              base64Decode(
-                'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+iFTsAAAAASUVORK5CYII=',
-              ),
-              200,
-              headers: {
-                Headers.contentTypeHeader: ['image/png'],
-              },
+          '/api/premium/payments/orders' when ++createRequests == 1 =>
+            throw DioException.connectionError(
+              requestOptions: request,
+              reason: 'fixture',
             ),
+          '/api/premium/payments/orders' => _json(order(), 201),
           '/api/premium/payments/orders/fixture-order/reconcile' => _json(
             order(),
           ),
@@ -771,27 +778,41 @@ void main() {
         _startupApp(auth, entitlement, const PremiumPaywallScreen()),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Tạo đơn thanh toán'));
-      await tester.pumpAndSettle();
-      expect(find.text('Đang chờ thanh toán'), findsOneWidget);
+      expect(createRequests, 1);
+      expect(find.byType(QrImageView), findsNothing);
       expect(
-        find.text('Môi trường kiểm thử. Không chuyển tiền thật.'),
+        find.text('Không thể tải thông tin thanh toán. Vui lòng thử lại.'),
         findsOneWidget,
       );
+      await tester.tap(find.text('Thử lại'));
+      await tester.pumpAndSettle();
+      expect(find.text('Đang chờ thanh toán'), findsOneWidget);
+      expect(find.text('Môi trường kiểm thử'), findsNothing);
       expect(
-        adapter.requests.any(
-          (request) => request.path.endsWith('/fixture-order/qr'),
-        ),
-        isTrue,
+        find.text('QR mô phỏng — không dùng chuyển khoản thật'),
+        findsOneWidget,
       );
-      expect(find.text('ID đơn sandbox'), findsOneWidget);
-      expect(find.text('Đã xác nhận sandbox'), findsNothing);
+      final qr = find.byType(QrImageView);
+      expect(
+        find.descendant(of: qr, matching: find.byType(CustomPaint)),
+        findsOneWidget,
+      );
+      expect(tester.getRect(qr).size, const Size(248, 248));
+      expect(tester.getRect(qr).bottom, lessThan(896));
+      expect(tester.takeException(), isNull);
+      expect(createRequests, 2);
+      expect(adapter.requests.any((r) => r.path.endsWith('/qr')), isFalse);
+      expect(find.byTooltip('Sao chép mã CUP'), findsOneWidget);
+      expect(find.text('Đã xác nhận giao dịch mô phỏng'), findsNothing);
       expect(entitlement.hasPremium, isFalse);
       payment = 'Paid';
       premium = true;
-      await tester.tap(find.text('Kiểm tra trạng thái'));
+      await tester.ensureVisible(find.text('Kiểm tra trạng thái'));
       await tester.pumpAndSettle();
-      expect(find.text('Đã xác nhận sandbox'), findsOneWidget);
+      await tester.tap(find.text('Kiểm tra trạng thái').hitTestable());
+      await tester.pumpAndSettle();
+      expect(find.text('Đã xác nhận giao dịch mô phỏng'), findsOneWidget);
+      expect(find.byType(QrImageView), findsNothing);
       expect(entitlement.hasPremium, isTrue);
       expect(find.text('Vào Premium'), findsOneWidget);
       expect(
@@ -819,7 +840,7 @@ void main() {
         '/api/premium/payments/offer' => _json({
           'available': false,
           'mode': 'Unavailable',
-          'openOrder': order('Expired'),
+          'openOrder': order('Expired')..['qrPayload'] = 'STALE-FIXTURE',
         }),
         '/api/premium/payments/orders/bank-fixture/reconcile' => _json(
           order('NeedsReview'),
@@ -833,10 +854,11 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Đơn đã hết hạn'), findsOneWidget);
+    expect(find.byType(QrImageView), findsNothing);
     await tester.tap(find.text('Kiểm tra trạng thái'));
     await tester.pumpAndSettle();
-    expect(find.text('Giao dịch cần đối soát'), findsOneWidget);
-    expect(find.text('Đã xác nhận thanh toán'), findsNothing);
+    expect(find.text('Chưa xác nhận được thanh toán'), findsOneWidget);
+    expect(find.text('Thanh toán thành công'), findsNothing);
     expect(find.text('Vào Premium'), findsNothing);
     expect(entitlement.hasPremium, isFalse);
     await tester.pumpWidget(const SizedBox.shrink());

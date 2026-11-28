@@ -70,19 +70,32 @@ class _PremiumPaywallScreenState extends State<PremiumPaywallScreen>
     final offer = PremiumPaymentOffer.fromJson(
       Map<String, dynamic>.from(response.data),
     );
+    if (kDebugMode) {
+      debugPrint(
+        'Premium checkout: offer HTTP ${response.statusCode}, '
+        'port ${Uri.tryParse(auth.dio.options.baseUrl)?.port}, '
+        'available: ${offer.available}.',
+      );
+    }
     _offer = offer;
     _setOrder(auth, offer.order);
+    if (offer.available && offer.order == null) await _requestOrder(auth);
   });
 
-  Future<void> _create() => _run((auth) async {
+  Future<void> _create() => _run(_requestOrder);
+
+  Future<void> _requestOrder(AuthProvider auth) async {
     final response = await auth.dio.post('$_payments/orders');
+    if (kDebugMode) {
+      debugPrint('Premium checkout: create order HTTP ${response.statusCode}.');
+    }
     if (_isOwner(auth)) {
       _setOrder(
         auth,
         PremiumPaymentOrder.fromJson(Map<String, dynamic>.from(response.data)),
       );
     }
-  });
+  }
 
   Future<void> _reconcile() async {
     final order = _order;
@@ -98,28 +111,63 @@ class _PremiumPaywallScreenState extends State<PremiumPaywallScreen>
       );
       if (_order!.status == 'Paid') await _refreshPremium();
     });
+    _leaveWhenPaid();
+  }
+
+  void _leaveWhenPaid() {
+    if (!mounted || _order?.status != 'Paid') return;
+    if (!context.read<EntitlementProvider>().hasPremium) return;
+    if (ModalRoute.of(context)?.isCurrent == true) {
+      // Pushed from openPaywall → returns true and selects the Premium tab.
+      Navigator.of(context).maybePop(true);
+    }
   }
 
   void _setOrder(AuthProvider auth, PremiumPaymentOrder? order) {
     _order = order;
     final path = order?.transfer?.qrPath ?? order?.sandboxQrPath;
     if (order?.status != 'Pending' ||
+        order?.qrPayload?.isNotEmpty == true ||
         path == null ||
         path != '$_payments/orders/${order!.id}/qr') {
       _qrPath = null;
       _qr = null;
     } else if (_qrPath != path) {
       _qrPath = path;
-      _qr = auth.dio
-          .get<List<int>>(
-            path,
-            options: Options(responseType: ResponseType.bytes),
-          )
-          .then(
-            (response) => Uint8List.fromList(response.data!),
-            onError: (Object _) => Uint8List(0),
-          );
+      _qr = _loadQrImage(auth, path);
     }
+  }
+
+  Future<Uint8List> _loadQrImage(AuthProvider auth, String path) async {
+    try {
+      final response = await auth.dio.get<List<int>>(
+        path,
+        options: Options(responseType: ResponseType.bytes),
+      );
+      final bytes = response.data;
+      if (bytes == null || bytes.isEmpty) {
+        throw const FormatException('Empty payment QR image');
+      }
+      return Uint8List.fromList(bytes);
+    } catch (error) {
+      _logFailure(error);
+      rethrow;
+    }
+  }
+
+  void _retryQr() {
+    final auth = context.read<AuthProvider>();
+    if (!_isOwner(auth)) return;
+    setState(() {
+      _qrPath = null;
+      _setOrder(auth, _order);
+    });
+  }
+
+  String _clockLabel(DateTime value) {
+    final local = value.toLocal();
+    return '${local.hour.toString().padLeft(2, '0')}:'
+        '${local.minute.toString().padLeft(2, '0')} · ${vnShortDate(local)}';
   }
 
   String _vnd(int amount) =>
@@ -145,7 +193,10 @@ class _PremiumPaywallScreenState extends State<PremiumPaywallScreen>
     try {
       await action(auth);
     } catch (e) {
-      if (_isOwner(auth)) _error = auth.message(e);
+      _logFailure(e);
+      if (_isOwner(auth)) {
+        _error = 'Không thể tải thông tin thanh toán. Vui lòng thử lại.';
+      }
     } finally {
       if (_isOwner(auth)) {
         _nextCheck = DateTime.now().add(_interval);
@@ -163,29 +214,84 @@ class _PremiumPaywallScreenState extends State<PremiumPaywallScreen>
     }
   }
 
-  Widget _qrPreview({required bool sandbox}) => Center(
-    child: FutureBuilder<Uint8List>(
-      future: _qr,
-      builder: (context, state) {
-        if (state.data?.isNotEmpty == true) {
-          return Image.memory(
-            state.data!,
-            width: 220,
-            height: 220,
-            semanticLabel: sandbox
-                ? 'Mã QR mô phỏng Core-Up'
-                : 'Mã QR cho đơn thanh toán TPBank',
-            errorBuilder: (_, _, _) => const Text('Không đọc được mã QR.'),
-          );
-        }
-        return Text(
-          state.connectionState == ConnectionState.waiting
-              ? 'Đang tải QR…'
-              : 'Không tải được QR.',
-        );
-      },
-    ),
+  void _logFailure(Object error) {
+    if (!kDebugMode) return;
+    if (error is DioException) {
+      debugPrint(
+        'Premium checkout: ${error.requestOptions.method} failed '
+        '(${error.type.name}, HTTP ${error.response?.statusCode ?? '—'}).',
+      );
+    } else {
+      debugPrint('Premium checkout: ${error.runtimeType}.');
+    }
+  }
+
+  Widget _qrError({required VoidCallback retry}) => Column(
+    children: [
+      const Text('Chưa hiển thị được mã QR.'),
+      TextButton(onPressed: _busy ? null : retry, child: const Text('Thử lại')),
+    ],
   );
+
+  Widget _qrPreview(PremiumPaymentOrder order, {required bool sandbox}) {
+    final payload = order.qrPayload;
+    final label = sandbox
+        ? 'QR mô phỏng — không dùng chuyển khoản thật'
+        : 'Quét bằng ứng dụng ngân hàng hỗ trợ VietQR';
+    return Column(
+      children: [
+        Text(label, textAlign: TextAlign.center),
+        const SizedBox(height: AppSpace.sm),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final size = math.min(248.0, constraints.maxWidth);
+            if (payload != null && payload.isNotEmpty) {
+              return QrImageView(
+                data: payload,
+                size: size,
+                padding: const EdgeInsets.all(20),
+                backgroundColor: Colors.white,
+                gapless: true,
+                semanticsLabel: label,
+                errorCorrectionLevel: QrErrorCorrectLevel.M,
+                errorStateBuilder: (_, error) {
+                  _logFailure(
+                    error ?? const FormatException('Invalid payment QR'),
+                  );
+                  return _qrError(retry: _load);
+                },
+              );
+            }
+            if (_qr == null) {
+              return _qrError(retry: _load);
+            }
+            return FutureBuilder<Uint8List>(
+              future: _qr,
+              builder: (context, state) {
+                if (state.connectionState == ConnectionState.waiting) {
+                  return const Text('Đang tải QR…');
+                }
+                final bytes = state.data;
+                if (bytes == null) {
+                  return _qrError(retry: _retryQr);
+                }
+                return Image.memory(
+                  bytes,
+                  width: size,
+                  height: size,
+                  semanticLabel: label,
+                  errorBuilder: (_, error, _) {
+                    _logFailure(error);
+                    return _qrError(retry: _retryQr);
+                  },
+                );
+              },
+            );
+          },
+        ),
+      ],
+    );
+  }
 
   Widget _checkout() {
     final order = _order;
@@ -197,38 +303,40 @@ class _PremiumPaywallScreenState extends State<PremiumPaywallScreen>
     }
 
     final transfer = order?.transfer;
-    final sandbox = offer?.mode == 'LocalSandbox';
+    final sandbox = (order?.provider ?? offer?.mode) == 'LocalSandbox';
     final reference = order?.reference;
     final remaining =
-        order?.expiresAt.difference(DateTime.now()).inSeconds ?? 0;
-    final seconds = math.max(0, remaining);
+        order?.expiresAt.difference(DateTime.now()) ?? Duration.zero;
+    final active = remaining > Duration.zero;
+    final seconds = active ? (remaining.inMilliseconds / 1000).ceil() : 0;
     final countdown =
         '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
     final status = order?.status;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (sandbox) const Text('Môi trường kiểm thử. Không chuyển tiền thật.'),
         Text(switch (status) {
           'Pending' => 'Đang chờ thanh toán',
-          'Paid' when sandbox => 'Đã xác nhận sandbox',
-          'Paid' => 'Đã xác nhận thanh toán',
+          'Paid' when sandbox => 'Đã xác nhận giao dịch mô phỏng',
+          'Paid' => 'Thanh toán thành công',
           'Expired' => 'Đơn đã hết hạn',
-          'NeedsReview' => 'Giao dịch cần đối soát',
+          'NeedsReview' => 'Chưa xác nhận được thanh toán',
           'Cancelled' => 'Đơn đã hủy',
           'Failed' => 'Thanh toán chưa thành công',
+          _ when offer?.available != true =>
+            'Thanh toán tạm thời chưa khả dụng',
           _ => 'Nâng cấp Core-Up Premium',
         }, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800)),
         const SizedBox(height: AppSpace.sm),
         if (status == 'Pending')
           Text(
             seconds > 0
-                ? 'Thời gian còn lại $countdown. Core-Up sẽ cập nhật sau khi đối chiếu giao dịch.'
-                : 'Đang tải trạng thái đơn khi hết thời gian thanh toán.',
+                ? 'Thời gian còn lại $countdown'
+                : 'Đã hết thời gian. Đang kiểm tra trạng thái đơn.',
           ),
         if (status == 'NeedsReview')
           const Text(
-            'Đơn đang chờ đối soát. Nếu đã chuyển khoản, hãy giữ mã đơn và tránh chuyển thêm.',
+            'Nếu đã chuyển khoản, hãy giữ mã đơn và tránh chuyển thêm.',
           ),
         if (status == 'Expired')
           const Text(
@@ -237,18 +345,22 @@ class _PremiumPaywallScreenState extends State<PremiumPaywallScreen>
         if (status == 'Paid')
           Text(
             sandbox
-                ? 'Backend đã xác nhận giao dịch mô phỏng và cấp Premium cho tài khoản thử nghiệm.'
-                : 'Backend đã xác nhận giao dịch. Quyền Premium đã được cập nhật.',
+                ? 'Quyền Premium đã được cập nhật sau khi xác nhận giao dịch mô phỏng.'
+                : 'Quyền Premium đã được cập nhật.',
           ),
-        if (sandbox && status == 'Pending' && order != null && seconds > 0) ...[
+        if (sandbox && status == 'Pending' && order != null && active) ...[
           const SizedBox(height: AppSpace.md),
-          if (order.sandboxQrPath != null) _qrPreview(sandbox: true),
+          _qrPreview(order, sandbox: true),
           Text('Giá trị mô phỏng ${_vnd(order.amount)}'),
           ListTile(
-            title: const Text('ID đơn sandbox'),
+            title: const Text('Hạn đơn'),
+            subtitle: Text(_clockLabel(order.expiresAt)),
+          ),
+          ListTile(
+            title: const Text('Mã đơn'),
             subtitle: Text(order.id),
             trailing: IconButton(
-              tooltip: 'Sao chép ID đơn sandbox',
+              tooltip: 'Sao chép mã đơn',
               onPressed: () => _copy(order.id),
               icon: const Icon(Icons.copy),
             ),
@@ -257,9 +369,9 @@ class _PremiumPaywallScreenState extends State<PremiumPaywallScreen>
         if (status == 'Pending' &&
             transfer != null &&
             reference != null &&
-            seconds > 0) ...[
+            active) ...[
           const SizedBox(height: AppSpace.md),
-          _qrPreview(sandbox: false),
+          _qrPreview(order!, sandbox: false),
           ListTile(
             title: Text(transfer.bank),
             subtitle: Text(transfer.accountName),
@@ -275,7 +387,7 @@ class _PremiumPaywallScreenState extends State<PremiumPaywallScreen>
           ),
           ListTile(
             title: const Text('Số tiền'),
-            subtitle: Text(_vnd(order!.amount)),
+            subtitle: Text(_vnd(order.amount)),
             trailing: IconButton(
               tooltip: 'Sao chép số tiền',
               onPressed: () => _copy(order.amount.toString()),
@@ -291,12 +403,21 @@ class _PremiumPaywallScreenState extends State<PremiumPaywallScreen>
               icon: const Icon(Icons.copy),
             ),
           ),
+          ListTile(title: const Text('Mã đơn'), subtitle: Text(order.id)),
+          ListTile(
+            title: const Text('Hạn đơn'),
+            subtitle: Text(_clockLabel(order.expiresAt)),
+          ),
+          const NoticeBanner(
+            'Giữ nguyên số tiền và nội dung chuyển khoản. Premium sẽ được cập nhật '
+            'khi thanh toán được xác nhận.',
+          ),
         ] else if (order != null && reference != null)
           ListTile(
-            title: const Text('Mã đối soát'),
+            title: const Text('Mã CUP'),
             subtitle: Text(reference),
             trailing: IconButton(
-              tooltip: 'Sao chép mã đối soát',
+              tooltip: 'Sao chép mã CUP',
               onPressed: () => _copy(reference),
               icon: const Icon(Icons.copy),
             ),
@@ -304,7 +425,7 @@ class _PremiumPaywallScreenState extends State<PremiumPaywallScreen>
         if (status == 'Pending' || status == 'Expired')
           OutlinedButton(
             onPressed: _busy ? null : _reconcile,
-            child: const Text('Kiểm tra trạng thái'),
+            child: Text(_error == null ? 'Kiểm tra trạng thái' : 'Thử lại'),
           ),
         if (status == 'Paid')
           FilledButton(
@@ -325,20 +446,17 @@ class _PremiumPaywallScreenState extends State<PremiumPaywallScreen>
                 status == 'Cancelled' ||
                 status == 'Failed')) ...[
           const SizedBox(height: AppSpace.md),
-          Text(
-            '${_vnd(offer!.amount!)} · quyền Premium trong ${offer.days} ngày',
-          ),
+          if (offer!.amount case final amount?)
+            Text('${_vnd(amount)} · quyền Premium trong ${offer.days} ngày'),
           FilledButton(
             onPressed: _busy ? null : _create,
-            child: const Text('Tạo đơn thanh toán'),
+            child: Text(_error == null ? 'Tạo đơn thanh toán' : 'Thử lại'),
           ),
         ] else if (status == null) ...[
-          if (offer?.amount != null && offer?.days != null)
-            Text(
-              'Gói thử nghiệm ${_vnd(offer!.amount!)} · Premium ${offer.days} ngày',
-            ),
-          const Text(
-            'Thanh toán Premium hiện chưa mở. Bạn vẫn có thể tiếp tục tập với Free.',
+          const Text('Vui lòng thử lại sau.'),
+          OutlinedButton(
+            onPressed: _busy ? null : _load,
+            child: const Text('Thử lại'),
           ),
         ],
         if (_error != null) ...[

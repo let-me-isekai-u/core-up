@@ -3,12 +3,13 @@ library core_up_screens;
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:dio/dio.dart' show Options, ResponseType;
+import 'package:dio/dio.dart' show DioException, Options, ResponseType;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart' show NumberFormat;
 import 'package:provider/provider.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 
 import '../core/storage/local_storage_service.dart';
 import '../core/theme/app_colors.dart';

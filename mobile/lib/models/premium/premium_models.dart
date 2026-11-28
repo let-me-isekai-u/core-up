@@ -364,6 +364,8 @@ class PremiumPaymentOrder {
       amount = _int(j['amount'])!,
       expiresAt = _date(j['expiresAtUtc'])!,
       reference = j['transferReference']?.toString(),
+      provider = j['provider'] as String?,
+      qrPayload = j['qrPayload'] as String?,
       sandboxQrPath = j['sandboxQrPath']?.toString(),
       transfer = j['transfer'] is Map
           ? PremiumTransferInstructions.fromJson(_map(j['transfer']))
@@ -372,7 +374,7 @@ class PremiumPaymentOrder {
   final String id, status;
   final int amount;
   final DateTime expiresAt;
-  final String? reference, sandboxQrPath;
+  final String? reference, provider, qrPayload, sandboxQrPath;
   final PremiumTransferInstructions? transfer;
 }
 
@@ -381,7 +383,8 @@ class PremiumTransferInstructions {
     : bank = j['bank'] as String,
       account = j['account'] as String,
       accountName = j['accountName'] as String,
-      qrPath = j['qrPath'] as String;
+      qrPath = j['qrPath'] as String?;
 
-  final String bank, account, accountName, qrPath;
+  final String bank, account, accountName;
+  final String? qrPath;
 }
