@@ -559,7 +559,8 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(upgrade);
       await tester.pumpAndSettle();
-      expect(find.text('Thanh toán tạm thời chưa khả dụng'), findsOneWidget);
+      expect(find.text('Nâng cấp Core-Up Premium'), findsOneWidget);
+      expect(find.textContaining('chưa khả dụng'), findsNothing);
       expect(find.text('Vui lòng thử lại sau.'), findsOneWidget);
       expect(find.textContaining('Development'), findsNothing);
       await tester.tap(find.text('Thử lại'));
@@ -786,24 +787,53 @@ void main() {
       );
       await tester.tap(find.text('Thử lại'));
       await tester.pumpAndSettle();
-      expect(find.text('Đang chờ thanh toán'), findsOneWidget);
-      expect(find.text('Môi trường kiểm thử'), findsNothing);
+      // The QR popup opens by itself once the order is pending.
+      expect(find.text('Quét mã để thanh toán'), findsOneWidget);
+      expect(find.text('HAN CONG DAO'), findsNothing);
+      expect(find.text('56050702705'), findsOneWidget);
+      // Popup lives 5 minutes; amount and plan length are not shown on it.
       expect(
-        find.text('QR mô phỏng — không dùng chuyển khoản thật'),
+        find.byWidgetPredicate(
+          (w) =>
+              w is Text &&
+              RegExp(r'^Tự đóng sau 0(5:00|4:5\d)$').hasMatch(w.data ?? ''),
+        ),
         findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(Dialog),
+          matching: find.textContaining('₫'),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(Dialog),
+          matching: find.textContaining('30 ngày'),
+        ),
+        findsNothing,
       );
       final qr = find.byType(QrImageView);
       expect(
         find.descendant(of: qr, matching: find.byType(CustomPaint)),
         findsOneWidget,
       );
-      expect(tester.getRect(qr).size, const Size(248, 248));
+      expect(tester.getRect(qr).size, const Size(260, 260));
       expect(tester.getRect(qr).bottom, lessThan(896));
       expect(tester.takeException(), isNull);
       expect(createRequests, 2);
       expect(adapter.requests.any((r) => r.path.endsWith('/qr')), isFalse);
-      expect(find.byTooltip('Sao chép mã CUP'), findsOneWidget);
-      expect(find.text('Đã xác nhận giao dịch mô phỏng'), findsNothing);
+      for (final hidden in ['mô phỏng', 'thử nghiệm', 'kiểm thử', 'CUP', 'Mã đơn', 'Hạn đơn']) {
+        expect(find.textContaining(hidden), findsNothing, reason: hidden);
+      }
+
+      await tester.tap(find.byTooltip('Đóng'));
+      await tester.pumpAndSettle();
+      expect(find.byType(QrImageView), findsNothing);
+      expect(find.text('Đang chờ thanh toán'), findsOneWidget);
+      expect(find.text('Mở mã QR thanh toán'), findsOneWidget);
+      expect(find.text('Thanh toán thành công'), findsNothing);
       expect(entitlement.hasPremium, isFalse);
       payment = 'Paid';
       premium = true;
@@ -811,7 +841,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Kiểm tra trạng thái').hitTestable());
       await tester.pumpAndSettle();
-      expect(find.text('Đã xác nhận giao dịch mô phỏng'), findsOneWidget);
+      expect(find.text('Thanh toán thành công'), findsOneWidget);
       expect(find.byType(QrImageView), findsNothing);
       expect(entitlement.hasPremium, isTrue);
       expect(find.text('Vào Premium'), findsOneWidget);
@@ -857,7 +887,7 @@ void main() {
     expect(find.byType(QrImageView), findsNothing);
     await tester.tap(find.text('Kiểm tra trạng thái'));
     await tester.pumpAndSettle();
-    expect(find.text('Chưa xác nhận được thanh toán'), findsOneWidget);
+    expect(find.text('Đang xác nhận thanh toán'), findsOneWidget);
     expect(find.text('Thanh toán thành công'), findsNothing);
     expect(find.text('Vào Premium'), findsNothing);
     expect(entitlement.hasPremium, isFalse);

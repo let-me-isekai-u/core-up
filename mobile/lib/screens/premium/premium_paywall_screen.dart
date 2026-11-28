@@ -20,6 +20,18 @@ class _PremiumPaywallScreenState extends State<PremiumPaywallScreen>
   String? _error;
   bool _busy = false, _foreground = true;
   late final String? _owner;
+  final _liveOrder = ValueNotifier<PremiumPaymentOrder?>(null);
+  bool _popupOpen = false;
+  String? _autoOpenedFor; // order id whose QR popup was opened automatically
+
+  // Receiving account shown on the QR card (same as
+  // Payment__BankTransferReceivingAccount in .env). Backend transfer
+  // instructions take precedence when present.
+  static const _receivingAccount = '56050702705';
+
+  /// Polling continues while this page or its QR popup is on top.
+  bool get _visible =>
+      _popupOpen || ModalRoute.of(context)?.isCurrent == true;
 
   @override
   void initState() {
@@ -33,7 +45,7 @@ class _PremiumPaywallScreenState extends State<PremiumPaywallScreen>
       if (!_foreground ||
           !mounted ||
           _order?.status != 'Pending' ||
-          ModalRoute.of(context)?.isCurrent != true)
+          !_visible)
         return;
       setState(() {});
       if (!_busy && !DateTime.now().isBefore(_nextCheck)) _reconcile();
@@ -46,7 +58,7 @@ class _PremiumPaywallScreenState extends State<PremiumPaywallScreen>
     if (_foreground &&
         mounted &&
         _order?.status == 'Pending' &&
-        ModalRoute.of(context)?.isCurrent == true) {
+        _visible) {
       _reconcile();
     }
   }
@@ -54,6 +66,7 @@ class _PremiumPaywallScreenState extends State<PremiumPaywallScreen>
   @override
   void dispose() {
     _clock?.cancel();
+    _liveOrder.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -125,6 +138,14 @@ class _PremiumPaywallScreenState extends State<PremiumPaywallScreen>
 
   void _setOrder(AuthProvider auth, PremiumPaymentOrder? order) {
     _order = order;
+    _liveOrder.value = order;
+    if (order != null &&
+        order.status == 'Pending' &&
+        order.expiresAt.isAfter(DateTime.now()) &&
+        _autoOpenedFor != order.id) {
+      _autoOpenedFor = order.id;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _openQrPopup());
+    }
     final path = order?.transfer?.qrPath ?? order?.sandboxQrPath;
     if (order?.status != 'Pending' ||
         order?.qrPayload?.isNotEmpty == true ||
@@ -164,12 +185,6 @@ class _PremiumPaywallScreenState extends State<PremiumPaywallScreen>
     });
   }
 
-  String _clockLabel(DateTime value) {
-    final local = value.toLocal();
-    return '${local.hour.toString().padLeft(2, '0')}:'
-        '${local.minute.toString().padLeft(2, '0')} · ${vnShortDate(local)}';
-  }
-
   String _vnd(int amount) =>
       '${NumberFormat.decimalPattern('vi_VN').format(amount)} ₫';
 
@@ -205,15 +220,6 @@ class _PremiumPaywallScreenState extends State<PremiumPaywallScreen>
     }
   }
 
-  Future<void> _copy(String value) async {
-    await Clipboard.setData(ClipboardData(text: value));
-    if (mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Đã sao chép')));
-    }
-  }
-
   void _logFailure(Object error) {
     if (!kDebugMode) return;
     if (error is DioException) {
@@ -227,70 +233,88 @@ class _PremiumPaywallScreenState extends State<PremiumPaywallScreen>
   }
 
   Widget _qrError({required VoidCallback retry}) => Column(
+    mainAxisSize: MainAxisSize.min,
     children: [
-      const Text('Chưa hiển thị được mã QR.'),
+      const Text(
+        'Chưa hiển thị được mã QR.',
+        style: TextStyle(color: Color(0xff3b2a63)),
+      ),
       TextButton(onPressed: _busy ? null : retry, child: const Text('Thử lại')),
     ],
   );
 
-  Widget _qrPreview(PremiumPaymentOrder order, {required bool sandbox}) {
+  /// The QR exactly as issued by the backend for this order.
+  Widget _qrCode(PremiumPaymentOrder order, double size, String label) {
     final payload = order.qrPayload;
-    final label = sandbox
-        ? 'QR mô phỏng — không dùng chuyển khoản thật'
-        : 'Quét bằng ứng dụng ngân hàng hỗ trợ VietQR';
-    return Column(
-      children: [
-        Text(label, textAlign: TextAlign.center),
-        const SizedBox(height: AppSpace.sm),
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final size = math.min(248.0, constraints.maxWidth);
-            if (payload != null && payload.isNotEmpty) {
-              return QrImageView(
-                data: payload,
-                size: size,
-                padding: const EdgeInsets.all(20),
-                backgroundColor: Colors.white,
-                gapless: true,
-                semanticsLabel: label,
-                errorCorrectionLevel: QrErrorCorrectLevel.M,
-                errorStateBuilder: (_, error) {
-                  _logFailure(
-                    error ?? const FormatException('Invalid payment QR'),
-                  );
-                  return _qrError(retry: _load);
-                },
-              );
-            }
-            if (_qr == null) {
-              return _qrError(retry: _load);
-            }
-            return FutureBuilder<Uint8List>(
-              future: _qr,
-              builder: (context, state) {
-                if (state.connectionState == ConnectionState.waiting) {
-                  return const Text('Đang tải QR…');
-                }
-                final bytes = state.data;
-                if (bytes == null) {
-                  return _qrError(retry: _retryQr);
-                }
-                return Image.memory(
-                  bytes,
-                  width: size,
-                  height: size,
-                  semanticLabel: label,
-                  errorBuilder: (_, error, _) {
-                    _logFailure(error);
-                    return _qrError(retry: _retryQr);
-                  },
-                );
-              },
-            );
+    if (payload != null && payload.isNotEmpty) {
+      return QrImageView(
+        data: payload,
+        size: size,
+        padding: EdgeInsets.zero,
+        backgroundColor: Colors.white,
+        gapless: true,
+        semanticsLabel: label,
+        errorCorrectionLevel: QrErrorCorrectLevel.M,
+        errorStateBuilder: (_, error) {
+          _logFailure(error ?? const FormatException('Invalid payment QR'));
+          return _qrError(retry: _load);
+        },
+      );
+    }
+    if (_qr == null) return _qrError(retry: _load);
+    return FutureBuilder<Uint8List>(
+      future: _qr,
+      builder: (context, state) {
+        if (state.connectionState == ConnectionState.waiting) {
+          return SizedBox.square(
+            dimension: size,
+            child: const Center(child: CircularProgressIndicator()),
+          );
+        }
+        final bytes = state.data;
+        if (bytes == null) return _qrError(retry: _retryQr);
+        return Image.memory(
+          bytes,
+          width: size,
+          height: size,
+          semanticLabel: label,
+          errorBuilder: (_, error, _) {
+            _logFailure(error);
+            return _qrError(retry: _retryQr);
           },
-        ),
-      ],
+        );
+      },
     );
+  }
+
+  Future<void> _openQrPopup() async {
+    final order = _order;
+    if (!mounted ||
+        _popupOpen ||
+        order == null ||
+        order.status != 'Pending' ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    setState(() => _popupOpen = true);
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      barrierColor: Colors.black.withValues(alpha: .72),
+      builder: (_) => _PaymentQrPopup(
+        order: _liveOrder,
+        accountNumber: order.transfer?.account ?? _receivingAccount,
+        qr: _qrCode,
+      ),
+    );
+    if (!mounted) return;
+    setState(() => _popupOpen = false);
+    if (_order?.status == 'Paid') {
+      _leaveWhenPaid();
+    } else if (_order?.status == 'Pending' &&
+        !_order!.expiresAt.isAfter(DateTime.now())) {
+      _reconcile(); // countdown ended: fetch the final order state
+    }
   }
 
   Widget _checkout() {
@@ -302,9 +326,6 @@ class _PremiumPaywallScreenState extends State<PremiumPaywallScreen>
           : ErrorState(message: _error!, onRetry: _load);
     }
 
-    final transfer = order?.transfer;
-    final sandbox = (order?.provider ?? offer?.mode) == 'LocalSandbox';
-    final reference = order?.reference;
     final remaining =
         order?.expiresAt.difference(DateTime.now()) ?? Duration.zero;
     final active = remaining > Duration.zero;
@@ -312,121 +333,54 @@ class _PremiumPaywallScreenState extends State<PremiumPaywallScreen>
     final countdown =
         '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
     final status = order?.status;
+    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(switch (status) {
           'Pending' => 'Đang chờ thanh toán',
-          'Paid' when sandbox => 'Đã xác nhận giao dịch mô phỏng',
           'Paid' => 'Thanh toán thành công',
           'Expired' => 'Đơn đã hết hạn',
-          'NeedsReview' => 'Chưa xác nhận được thanh toán',
+          'NeedsReview' => 'Đang xác nhận thanh toán',
           'Cancelled' => 'Đơn đã hủy',
           'Failed' => 'Thanh toán chưa thành công',
-          _ when offer?.available != true =>
-            'Thanh toán tạm thời chưa khả dụng',
           _ => 'Nâng cấp Core-Up Premium',
         }, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800)),
         const SizedBox(height: AppSpace.sm),
-        if (status == 'Pending')
+        if (status == 'Pending' && order != null) ...[
           Text(
             seconds > 0
-                ? 'Thời gian còn lại $countdown'
-                : 'Đã hết thời gian. Đang kiểm tra trạng thái đơn.',
+                ? '${_vnd(order.amount)} · Thời gian còn lại $countdown'
+                : 'Đang cập nhật trạng thái đơn…',
+            style: TextStyle(color: muted),
           ),
+          const SizedBox(height: AppSpace.lg),
+          if (active)
+            FilledButton.icon(
+              onPressed: _popupOpen ? null : _openQrPopup,
+              icon: const Icon(Icons.qr_code_2_rounded),
+              label: const Text('Mở mã QR thanh toán'),
+            ),
+        ],
         if (status == 'NeedsReview')
-          const Text(
-            'Nếu đã chuyển khoản, hãy giữ mã đơn và tránh chuyển thêm.',
+          Text(
+            'Core-Up đang đối chiếu giao dịch của bạn. Vui lòng không chuyển thêm.',
+            style: TextStyle(color: muted),
           ),
         if (status == 'Expired')
-          const Text(
-            'Nếu đã chuyển khoản, hãy kiểm tra lại trạng thái đơn trước khi tạo đơn mới.',
+          Text(
+            'Nếu bạn đã chuyển khoản, hãy kiểm tra lại trạng thái trước khi tạo đơn mới.',
+            style: TextStyle(color: muted),
           ),
         if (status == 'Paid')
-          Text(
-            sandbox
-                ? 'Quyền Premium đã được cập nhật sau khi xác nhận giao dịch mô phỏng.'
-                : 'Quyền Premium đã được cập nhật.',
-          ),
-        if (sandbox && status == 'Pending' && order != null && active) ...[
-          const SizedBox(height: AppSpace.md),
-          _qrPreview(order, sandbox: true),
-          Text('Giá trị mô phỏng ${_vnd(order.amount)}'),
-          ListTile(
-            title: const Text('Hạn đơn'),
-            subtitle: Text(_clockLabel(order.expiresAt)),
-          ),
-          ListTile(
-            title: const Text('Mã đơn'),
-            subtitle: Text(order.id),
-            trailing: IconButton(
-              tooltip: 'Sao chép mã đơn',
-              onPressed: () => _copy(order.id),
-              icon: const Icon(Icons.copy),
-            ),
-          ),
-        ],
-        if (status == 'Pending' &&
-            transfer != null &&
-            reference != null &&
-            active) ...[
-          const SizedBox(height: AppSpace.md),
-          _qrPreview(order!, sandbox: false),
-          ListTile(
-            title: Text(transfer.bank),
-            subtitle: Text(transfer.accountName),
-          ),
-          ListTile(
-            title: const Text('Số tài khoản'),
-            subtitle: Text(transfer.account),
-            trailing: IconButton(
-              tooltip: 'Sao chép số tài khoản',
-              onPressed: () => _copy(transfer.account),
-              icon: const Icon(Icons.copy),
-            ),
-          ),
-          ListTile(
-            title: const Text('Số tiền'),
-            subtitle: Text(_vnd(order.amount)),
-            trailing: IconButton(
-              tooltip: 'Sao chép số tiền',
-              onPressed: () => _copy(order.amount.toString()),
-              icon: const Icon(Icons.copy),
-            ),
-          ),
-          ListTile(
-            title: const Text('Nội dung chuyển khoản'),
-            subtitle: Text(reference),
-            trailing: IconButton(
-              tooltip: 'Sao chép nội dung chuyển khoản',
-              onPressed: () => _copy(reference),
-              icon: const Icon(Icons.copy),
-            ),
-          ),
-          ListTile(title: const Text('Mã đơn'), subtitle: Text(order.id)),
-          ListTile(
-            title: const Text('Hạn đơn'),
-            subtitle: Text(_clockLabel(order.expiresAt)),
-          ),
-          const NoticeBanner(
-            'Giữ nguyên số tiền và nội dung chuyển khoản. Premium sẽ được cập nhật '
-            'khi thanh toán được xác nhận.',
-          ),
-        ] else if (order != null && reference != null)
-          ListTile(
-            title: const Text('Mã CUP'),
-            subtitle: Text(reference),
-            trailing: IconButton(
-              tooltip: 'Sao chép mã CUP',
-              onPressed: () => _copy(reference),
-              icon: const Icon(Icons.copy),
-            ),
-          ),
-        if (status == 'Pending' || status == 'Expired')
+          Text('Quyền Premium đã được cập nhật.', style: TextStyle(color: muted)),
+        if (status == 'Pending' || status == 'Expired') ...[
+          const SizedBox(height: AppSpace.sm),
           OutlinedButton(
             onPressed: _busy ? null : _reconcile,
             child: Text(_error == null ? 'Kiểm tra trạng thái' : 'Thử lại'),
           ),
+        ],
         if (status == 'Paid')
           FilledButton(
             onPressed: _busy
@@ -448,12 +402,14 @@ class _PremiumPaywallScreenState extends State<PremiumPaywallScreen>
           const SizedBox(height: AppSpace.md),
           if (offer!.amount case final amount?)
             Text('${_vnd(amount)} · quyền Premium trong ${offer.days} ngày'),
+          const SizedBox(height: AppSpace.sm),
           FilledButton(
             onPressed: _busy ? null : _create,
-            child: Text(_error == null ? 'Tạo đơn thanh toán' : 'Thử lại'),
+            child: Text(_error == null ? 'Thanh toán bằng mã QR' : 'Thử lại'),
           ),
         ] else if (status == null) ...[
-          const Text('Vui lòng thử lại sau.'),
+          Text('Vui lòng thử lại sau.', style: TextStyle(color: muted)),
+          const SizedBox(height: AppSpace.sm),
           OutlinedButton(
             onPressed: _busy ? null : _load,
             child: const Text('Thử lại'),
@@ -515,3 +471,292 @@ class _PremiumPaywallScreenState extends State<PremiumPaywallScreen>
     );
   }
 }
+
+/// Bank-app style QR sheet: close button, countdown, auto-closes when the
+/// order expires or leaves Pending (paid / review).
+class _PaymentQrPopup extends StatefulWidget {
+  const _PaymentQrPopup({
+    required this.order,
+    required this.accountNumber,
+    required this.qr,
+  });
+
+  /// How long the QR popup stays open before closing itself.
+  static const lifetime = Duration(minutes: 5);
+
+  final ValueListenable<PremiumPaymentOrder?> order;
+  final String accountNumber;
+  final Widget Function(PremiumPaymentOrder, double, String) qr;
+
+  @override
+  State<_PaymentQrPopup> createState() => _PaymentQrPopupState();
+}
+
+class _PaymentQrPopupState extends State<_PaymentQrPopup> {
+  static const _ink = Color(0xff3b2a63);
+  static const _purple = Color(0xff6a3fb5);
+  Timer? _tick;
+  final _openedAt = DateTime.now();
+  bool _closing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.order.addListener(_check);
+    _tick = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      setState(() {});
+      _check();
+    });
+  }
+
+  @override
+  void dispose() {
+    _tick?.cancel();
+    widget.order.removeListener(_check);
+    super.dispose();
+  }
+
+  Duration _remaining() {
+    final left = _PaymentQrPopup.lifetime -
+        DateTime.now().difference(_openedAt);
+    return left.isNegative ? Duration.zero : left;
+  }
+
+  void _check() {
+    final order = widget.order.value;
+    if (order == null ||
+        order.status != 'Pending' ||
+        _remaining() == Duration.zero) {
+      _close();
+    }
+  }
+
+  void _close() {
+    if (_closing || !mounted) return;
+    _closing = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) Navigator.of(context).pop();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final order = widget.order.value;
+    final left = _remaining();
+    final seconds = (left.inMilliseconds / 1000).ceil();
+    final clock =
+        '${(seconds ~/ 60).toString().padLeft(2, '0')}:'
+        '${(seconds % 60).toString().padLeft(2, '0')}';
+    final fraction = (left.inMilliseconds /
+            _PaymentQrPopup.lifetime.inMilliseconds)
+        .clamp(0.0, 1.0);
+
+    return Theme(
+      data: AppTheme.light,
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: SystemUiOverlayStyle.light,
+        child: Dialog(
+          backgroundColor: Colors.transparent,
+          elevation: 0,
+          insetPadding: const EdgeInsets.symmetric(
+            horizontal: 18,
+            vertical: 24,
+          ),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 400),
+            child: Container(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(28),
+                gradient: const LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Color(0xffe9def7), Color(0xfffbf9ff)],
+                ),
+              ),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 18),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Semantics(
+                            header: true,
+                            child: const Text(
+                              'Quét mã để thanh toán',
+                              style: TextStyle(
+                                color: _ink,
+                                fontSize: 17,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Đóng',
+                          onPressed: () => Navigator.of(context).pop(),
+                          icon: const Icon(Icons.close_rounded, color: _ink),
+                        ),
+                      ],
+                    ),
+                    Semantics(
+                      liveRegion: seconds % 30 == 0,
+                      label: 'Tự đóng sau $clock',
+                      excludeSemantics: true,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                const Icon(
+                                  Icons.timer_outlined,
+                                  size: 16,
+                                  color: _purple,
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  'Tự đóng sau $clock',
+                                  style: const TextStyle(
+                                    color: _purple,
+                                    fontWeight: FontWeight.w700,
+                                    fontFeatures: [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(99),
+                              child: LinearProgressIndicator(
+                                value: fraction,
+                                minHeight: 4,
+                                color: _purple,
+                                backgroundColor: _purple.withValues(
+                                  alpha: .15,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    _card(order),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _card(PremiumPaymentOrder? order) => Container(
+    clipBehavior: Clip.antiAlias,
+    decoration: BoxDecoration(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(22),
+      boxShadow: const [
+        BoxShadow(
+          color: Color(0x1f3b2a63),
+          blurRadius: 18,
+          offset: Offset(0, 6),
+        ),
+      ],
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          color: const Color(0xfff3edfb),
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+          child: Row(
+            children: [
+              Container(
+                width: 46,
+                height: 46,
+                decoration: const BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: LinearGradient(
+                    colors: [Color(0xff7b4fc9), Color(0xff4a2a8a)],
+                  ),
+                ),
+                child: const Icon(
+                  Icons.account_balance_rounded,
+                  color: Colors.white,
+                  size: 22,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  widget.accountNumber,
+                  style: const TextStyle(
+                    color: _ink,
+                    fontSize: 19,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: .8,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
+          child: Column(
+            children: [
+              const Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'TPBank',
+                    style: TextStyle(
+                      color: _purple,
+                      fontSize: 22,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  Text(
+                    'VietQR',
+                    style: TextStyle(
+                      color: Color(0xffd8232a),
+                      fontSize: 22,
+                      fontWeight: FontWeight.w900,
+                      fontStyle: FontStyle.italic,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final size = math.min(260.0, constraints.maxWidth);
+                  return Center(
+                    child: order == null
+                        ? SizedBox.square(dimension: size)
+                        : widget.qr(
+                            order,
+                            size,
+                            'Mã QR chuyển khoản tới tài khoản ${widget.accountNumber}',
+                          ),
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+}
+

@@ -96,6 +96,38 @@ class WorkoutProvider extends ChangeNotifier {
     }
   }
 
+  /// Completed sessions of the signed-in user, newest first, back to [since].
+  /// Pages through /api/workout-sessions/history (max 100 per page). Throws on
+  /// API errors so the caller can show an error state instead of zeros.
+  Future<List<Map<String, dynamic>>> loadHistorySince(
+    DateTime since, {
+    int maxPages = 8,
+  }) async {
+    if (!api.isAuthenticated) return const [];
+    final owner = _owner;
+    const pageSize = 100;
+    final rows = <Map<String, dynamic>>[];
+    for (var page = 1; page <= maxPages; page++) {
+      final response = await api.dio.get(
+        '/api/workout-sessions/history',
+        queryParameters: {'page': page, 'pageSize': pageSize},
+      );
+      if (owner != _owner) {
+        throw StateError('Phiên đăng nhập đã thay đổi.');
+      }
+      final batch = (response.data as List)
+          .map((x) => Map<String, dynamic>.from(x))
+          .toList();
+      rows.addAll(batch);
+      if (batch.length < pageSize) break;
+      final oldest = DateTime.tryParse(
+        batch.last['startedAt']?.toString() ?? '',
+      );
+      if (oldest == null || oldest.isBefore(since)) break;
+    }
+    return rows;
+  }
+
   Future<bool> loadProgress() async {
     if (!api.isAuthenticated) return false;
     final owner = _owner;

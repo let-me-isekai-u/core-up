@@ -88,7 +88,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
       child: Column(
         children: [
           const _ThemeSettingsTile(),
-          const _WorkoutSoundTile(),
           const Divider(),
           ListTile(
             contentPadding: EdgeInsets.zero,
@@ -183,7 +182,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           subtitle: Text(
             premium
                 ? 'Mở lịch tập, check-in và dinh dưỡng'
-                : 'Xem quyền lợi và chương trình dùng thử',
+                : 'Xem quyền lợi và thanh toán',
           ),
           trailing: const Icon(Icons.chevron_right_rounded),
           onTap: premium
@@ -213,7 +212,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
         child: Column(
           children: [
             const _ThemeSettingsTile(),
-            const _WorkoutSoundTile(),
             const Divider(),
             ListTile(
               leading: const Icon(Icons.security_outlined),
@@ -273,25 +271,4 @@ class BenefitLine extends StatelessWidget {
       ],
     ),
   );
-}
-
-/// Device-only setting; defaults on and still follows silent mode/volume.
-class _WorkoutSoundTile extends StatelessWidget {
-  const _WorkoutSoundTile();
-  @override
-  Widget build(BuildContext context) {
-    // Nullable lookup: screens pumped without the app-level provider still build.
-    final settings = context.watch<WorkoutSoundSettings?>();
-    if (settings == null) return const SizedBox.shrink();
-    return SwitchListTile(
-      contentPadding: EdgeInsets.zero,
-      secondary: const Icon(Icons.volume_up_outlined),
-      title: const Text('Âm thanh tập luyện'),
-      subtitle: const Text(
-        'Báo khi bắt đầu buổi và hoàn thành hiệp. Theo chế độ im lặng và âm lượng máy.',
-      ),
-      value: settings.enabled,
-      onChanged: settings.setEnabled,
-    );
-  }
 }

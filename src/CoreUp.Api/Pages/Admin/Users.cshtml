@@ -1,10 +1,38 @@
 @page "/admin/users"
 @model CoreUp.Api.Pages.Admin.UsersModel
-<h1>Tài khoản</h1><form method="get"><input asp-for="Search" placeholder="Username, email hoặc User ID" maxlength="320" aria-label="Tìm tài khoản"/><label><input asp-for="PremiumOnly"/> Chỉ Premium đang hoạt động</label><button>Tìm kiếm</button></form><p>@Model.Total kết quả · Trang @Model.PageNumber</p>
-<div class="table"><table><thead><tr><th>Tài khoản</th><th>Email</th><th>Mật khẩu</th><th>Đăng ký UTC</th><th>Vai trò</th><th>Premium</th><th>Thao tác</th></tr></thead><tbody>
-@foreach(var u in Model.Rows){<tr><td>@u.Username<br/><small>@u.Id</small></td><td>@u.Email<br/>@(u.EmailVerified ? "Đã xác minh" : "Chưa xác minh")</td><td>@(u.HasPassword ? "Đã đặt · lưu dạng băm" : "Chưa đặt")<br/><a asp-page="/Admin/User" asp-route-id="@u.Id">Đặt lại mật khẩu</a></td><td>@u.CreatedAt.ToString("u")</td><td>@u.Role<br/>@u.AccountState</td><td>@(u.Premium ? "Premium Active" : u.PremiumState == PremiumStatus.Revoked ? "Revoked" : u.PremiumState != null ? "Expired" : "Free")<br/>@u.ExpiresAt?.ToString("u")</td><td><a asp-page="/Admin/User" asp-route-id="@u.Id">Chi tiết / Premium</a></td></tr>}
-@if(Model.Rows.Count == 0){<tr><td colspan="7">Không tìm thấy tài khoản phù hợp.</td></tr>}
-</tbody></table></div><nav>
-@if(Model.PageNumber > 1){<a asp-page="/Admin/Users" asp-route-premiumOnly="@Model.PremiumOnly" asp-route-search="@Model.Search" asp-route-pageNumber="@(Model.PageNumber-1)">Trang trước</a>}
-@if(Model.PageNumber*25 < Model.Total){<a asp-page="/Admin/Users" asp-route-premiumOnly="@Model.PremiumOnly" asp-route-search="@Model.Search" asp-route-pageNumber="@(Model.PageNumber+1)">Trang sau</a>}
-</nav>
+@{
+    ViewData["Title"] = Model.PremiumOnly ? "Premium đang hoạt động" : "Tài khoản";
+    var totalPages = Math.Max(1, (Model.Total + 24) / 25);
+    var filtered = !string.IsNullOrWhiteSpace(Model.Search) || Model.PremiumOnly;
+}
+<div class="page-head">
+<div><h1>@(Model.PremiumOnly ? "Premium đang hoạt động" : "Tài khoản")</h1><p>@Model.Total kết quả · 25 tài khoản mỗi trang · sắp xếp theo ngày đăng ký mới nhất</p></div>
+</div>
+<form method="get" class="filters" role="search">
+<input asp-for="Search" type="search" placeholder="Username, email hoặc User ID" maxlength="320" aria-label="Tìm tài khoản"/>
+<label class="check"><input asp-for="PremiumOnly"/> Chỉ Premium đang hoạt động</label>
+<button>Tìm kiếm</button>
+@if (filtered) { <a class="btn btn-secondary" href="/admin/users">Xóa bộ lọc</a> }
+</form>
+<div class="table wide"><table><thead><tr><th>Tài khoản</th><th>Email</th><th>Gói</th><th>Trạng thái</th><th>Đăng ký (UTC)</th><th>Mật khẩu</th><th>Thao tác</th></tr></thead><tbody>
+@foreach (var u in Model.Rows) {
+    var plan = u.Premium ? "Premium" : u.PremiumState == PremiumStatus.Revoked ? "Đã thu hồi" : u.PremiumState != null ? "Hết hạn" : "Free";
+    var planClass = u.Premium ? "info" : u.PremiumState == PremiumStatus.Revoked ? "danger" : u.PremiumState != null ? "warn" : "";
+    var stateText = u.AccountState switch { "Active" => "Hoạt động", "Disabled" => "Vô hiệu hóa", "Deleted" => "Đã xóa mềm", _ => u.AccountState };
+    var stateClass = u.AccountState switch { "Active" => "ok", "Disabled" => "warn", "Deleted" => "danger", _ => "" };
+    <tr>
+    <td><a asp-page="/Admin/User" asp-route-id="@u.Id"><strong>@u.Username</strong></a><br/><small class="mono">@u.Id</small></td>
+    <td><span class="nowrap">@u.Email</span><br/>@if (u.EmailVerified) { <span class="badge ok">Đã xác minh</span> } else { <span class="badge warn">Chưa xác minh</span> }</td>
+    <td><span class="badge @planClass">@plan</span>@if (u.ExpiresAt is DateTime expires) { <br/><small class="nowrap">Hạn: @expires.ToString("yyyy-MM-dd")</small> }</td>
+    <td><span class="badge @stateClass">@stateText</span>@if (u.Role == ApplicationRole.Admin) { <text> </text><span class="badge info">Admin</span> }</td>
+    <td class="nowrap">@u.CreatedAt.ToString("yyyy-MM-dd HH:mm")</td>
+    <td class="nowrap">@(u.HasPassword ? "Đã đặt" : "Chưa đặt")</td>
+    <td class="nowrap"><a class="btn btn-secondary btn-sm" asp-page="/Admin/User" asp-route-id="@u.Id">Chi tiết / Premium</a><br/><a asp-page="/Admin/User" asp-route-id="@u.Id" asp-fragment="mat-khau"><small>Đặt lại mật khẩu</small></a></td>
+    </tr>
+}
+@if (Model.Rows.Count == 0) { <tr><td colspan="7" class="empty">@(filtered ? "Không tìm thấy tài khoản phù hợp. Thử bỏ bớt điều kiện lọc." : "Chưa có tài khoản nào.")</td></tr> }
+</tbody></table></div>
+<div class="pager"><span>Trang @Model.PageNumber / @totalPages</span><nav aria-label="Phân trang">
+@if (Model.PageNumber > 1) { <a class="btn btn-secondary btn-sm" asp-page="/Admin/Users" asp-route-premiumOnly="@Model.PremiumOnly" asp-route-search="@Model.Search" asp-route-pageNumber="@(Model.PageNumber-1)">← Trang trước</a> }
+@if (Model.PageNumber * 25 < Model.Total) { <a class="btn btn-secondary btn-sm" asp-page="/Admin/Users" asp-route-premiumOnly="@Model.PremiumOnly" asp-route-search="@Model.Search" asp-route-pageNumber="@(Model.PageNumber+1)">Trang sau →</a> }
+</nav></div>

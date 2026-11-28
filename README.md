@@ -114,16 +114,22 @@ Thiết bị thật cần địa chỉ server và cấu hình HTTP/HTTPS phù h�
 
 ## Premium và thanh toán thử nghiệm
 
-- Checkout sandbox mặc định tắt. Chỉ bật trong Development với PostgreSQL
-  loopback và database riêng tên bắt đầu bằng `coreup_test_`. Dùng các biến
-  `Payment__EnableDevelopmentSandbox` và `Payment__SandboxWebhookKey` (tối thiểu
-  32 byte). Cấu hình giá mặc định 10.000 VNĐ, hạn đơn 15 phút và Premium 30 ngày.
-- Đăng nhập tài khoản Free trên database sandbox, tạo đơn, rồi sao chép **ID đơn
-  sandbox**. Chạy lệnh dưới đây từ cùng môi trường cấu hình database và khóa.
-  Sau khi backend xác nhận, app tải lại quyền Premium.
+- Dùng API Development tại `http://127.0.0.1:5027` cho Flutter. Chạy
+  `dotnet run --project src/CoreUp.Api --launch-profile http` từ root và dùng
+  [health](http://127.0.0.1:5027/health) để kiểm tra. Route `/` trả 404.
+- Sandbox mặc định tắt. Để bật ở Development trên PostgreSQL loopback, đặt
+  `Payment__EnableDevelopmentSandbox=true`, `Payment__EnableInternalBankTransfer=false`
+  và cấu hình riêng `Payment__SandboxWebhookKey` tối thiểu 32 byte. Có thể dùng
+  database kiểm thử `coreup_test_*`. Nếu cần giữ tài khoản từ database demo
+  `coreup_demo_*`, chỉ định chính xác tên database kết nối trong
+  `Payment__SandboxDevelopmentDatabase` ở cấu hình local. Giá demo mặc định
+  10.000 VNĐ, hạn đơn 15 phút và Premium 30 ngày.
+- Với tài khoản Free, chọn **Premium → Nâng cấp Premium** để mở hoặc khôi phục
+  đơn. Muốn xác nhận giao dịch mô phỏng, sao chép **Mã đơn** và chạy lệnh sau
+  từ cùng môi trường cấu hình database và sandbox.
 
 ```bash
-dotnet run --project src/CoreUp.Api --no-launch-profile -- --confirm-sandbox-payment '<order-id>'
+ASPNETCORE_ENVIRONMENT=Development dotnet run --project src/CoreUp.Api --no-launch-profile -- --confirm-sandbox-payment '<order-id>'
 ```
 
 QR sandbox chỉ dùng để trình diễn. Checkout TPBank cần adapter đã xác minh nguồn

@@ -1,5 +1,31 @@
 @page "/admin"
 @model CoreUp.Api.Pages.Admin.IndexModel
-<h1>Tổng quan tài khoản</h1><form action="/admin/users" method="get"><label>Tìm nhanh tài khoản <input name="Search" maxlength="320" placeholder="Username, email hoặc User ID" /></label><button>Tìm</button></form><div class="stats"><div class="card">Tài khoản<strong class="metric">@Model.Total</strong></div><div class="card">Premium hiện tại<strong class="metric">@Model.Premium</strong></div><div class="card">Không Premium<strong class="metric">@(Model.Total - Model.Premium)</strong></div><div class="card">Hết hạn<strong class="metric">@Model.Expired</strong></div></div>
-<section><h2>Đăng ký gần đây</h2>@foreach(var u in Model.Recent){<p><a asp-page="/Admin/User" asp-route-id="@u.Id">@u.Username</a> · @u.CreatedAt.ToString("u")</p>}</section>
-<section><h2>Hoạt động quản trị gần đây</h2>@foreach(var e in Model.Events){<p>@e.CreatedAt.ToString("u") · @e.Action · @e.TargetUserId</p>}<a href="/admin/audit">Xem audit</a></section>
+@{ ViewData["Title"] = "Tổng quan"; }
+<div class="page-head">
+<div><h1>Tổng quan tài khoản</h1><p>Số liệu đọc trực tiếp từ cơ sở dữ liệu tại thời điểm tải trang.</p></div>
+<form action="/admin/users" method="get" class="filters" role="search"><input name="Search" type="search" maxlength="320" placeholder="Username, email hoặc User ID" aria-label="Tìm nhanh tài khoản" /><button>Tìm</button></form>
+</div>
+<div class="stats">
+<div class="card"><span class="stat-label">Tổng tài khoản</span><strong class="metric">@Model.Total</strong><span class="stat-hint">Tài khoản đã đăng ký</span></div>
+<div class="card stat-primary"><span class="stat-label">Premium đang hiệu lực</span><strong class="metric">@Model.Premium</strong><a class="stat-hint" href="/admin/users?premiumOnly=true">Xem danh sách Premium</a></div>
+<div class="card"><span class="stat-label">Chưa có Premium hiệu lực</span><strong class="metric">@(Model.Total - Model.Premium)</strong><span class="stat-hint">Free, đã hết hạn hoặc đã thu hồi</span></div>
+<div class="card"><span class="stat-label">Premium đã quá hạn</span><strong class="metric">@Model.Expired</strong><span class="stat-hint">Quyền Active nhưng đã qua ngày hết hạn</span></div>
+</div>
+<div class="grid-2">
+<section><div class="section-head"><h2>Đăng ký gần đây</h2><a href="/admin/users">Tất cả tài khoản</a></div>
+@if (Model.Recent.Count == 0) { <p class="empty">Chưa có tài khoản nào.</p> }
+else {
+<table><thead><tr><th>Tài khoản</th><th>Đăng ký (UTC)</th></tr></thead><tbody>
+@foreach (var u in Model.Recent) { <tr><td><a asp-page="/Admin/User" asp-route-id="@u.Id">@u.Username</a></td><td class="nowrap">@u.CreatedAt.ToString("yyyy-MM-dd HH:mm")</td></tr> }
+</tbody></table>
+}
+</section>
+<section><div class="section-head"><h2>Hoạt động quản trị gần đây</h2><a href="/admin/audit">Xem nhật ký đầy đủ</a></div>
+@if (Model.Events.Count == 0) { <p class="empty">Chưa có thao tác quản trị.</p> }
+else {
+<table><thead><tr><th>Thời gian (UTC)</th><th>Thao tác</th><th>Tài khoản đích</th></tr></thead><tbody>
+@foreach (var e in Model.Events) { <tr><td class="nowrap">@e.CreatedAt.ToString("yyyy-MM-dd HH:mm")</td><td>@e.Action</td><td><a class="mono" asp-page="/Admin/User" asp-route-id="@e.TargetUserId" title="@e.TargetUserId">@(e.TargetUserId.ToString()[..8])…</a></td></tr> }
+</tbody></table>
+}
+</section>
+</div>

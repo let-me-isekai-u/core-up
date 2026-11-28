@@ -122,7 +122,11 @@ class _SplashScreenState extends State<SplashScreen> {
                           children: [
                             const FittedBox(
                               fit: BoxFit.scaleDown,
-                              child: CoreUpWordmark(markSize: 49, fontSize: 36),
+                              child: CoreUpWordmark(
+                                markSize: 49,
+                                fontSize: 36,
+                                appLogo: true,
+                              ),
                             ),
                             const SizedBox(height: 24),
                             Container(

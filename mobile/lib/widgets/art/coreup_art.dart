@@ -111,7 +111,7 @@ class CoreUpAppLogo extends StatelessWidget {
 }
 
 class CoreUpWordmark extends StatelessWidget {
-  /// [appLogo] uses the official logo image; the splash keeps the vector mark.
+  /// [appLogo] uses the official launcher-icon artwork (Home and Splash).
   const CoreUpWordmark({
     super.key,
     this.markSize = 40,

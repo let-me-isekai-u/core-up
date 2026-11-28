@@ -1,48 +1,94 @@
 @page "/admin/users/{id:guid}"
 @model CoreUp.Api.Pages.Admin.UserModel
-@if(Model.Notice != null){<p role="status">@Model.Notice</p>}
-<div asp-validation-summary="All" class="error" role="alert"></div><h1>@Model.Account?.Username</h1><section><p>@Model.Account?.Email</p><p>ID: @Model.Account?.Id</p><p>Đăng ký: @Model.Account?.CreatedAt.ToString("u") · @Model.Account?.Role · @(Model.Account?.EmailVerified == true ? "Email đã xác minh" : "Email chưa xác minh")</p>
-<h2>Premium: @Model.Access?.Status</h2><p>Nguồn: @(Model.Access?.Source ?? "—") · Hết hạn: @(Model.Access?.ExpiresAt?.ToString("u") ?? (Model.Access?.HasPremium == true ? "Không thời hạn" : "—"))</p></section>
-<section><h2>Thay đổi quyền demo</h2><p>Thao tác chỉ ảnh hưởng quyền Premium. Không xóa tài khoản, questionnaire hoặc lịch sử tập.</p>
-<form method="post" data-sensitive="true"><div asp-validation-summary="All" class="error"></div><input type="hidden" asp-for="ExpectedRevision"/>
-<label>Thời hạn tính từ hiện tại <select asp-for="Duration"><option value="7">7 ngày</option><option value="30">30 ngày</option><option value="180">180 ngày</option><option value="365">365 ngày</option><option value="custom">Tùy chọn UTC</option><option value="forever">Demo không thời hạn (chọn rõ ràng)</option></select></label>
-<label>Ngày hết hạn UTC nếu tùy chọn <input asp-for="CustomUtc" type="datetime-local"/></label>
-<label><input asp-for="Extend"/> Tôi chủ đích gia hạn quyền đang Active (ngày mới phải muộn hơn ngày hiện có).</label>
-<label>Lý do (không bắt buộc) <textarea asp-for="Reason" maxlength="1000"></textarea></label>
-<label><input asp-for="Confirm" required/> Tôi xác nhận thao tác cho @Model.Account?.Username — @Model.Account?.Email — @Model.Account?.Id.</label>
-<button name="operation" value="grant">Cấp / gia hạn Premium demo</button>
-@if(Model.Entitlement != null && Model.Entitlement.Status != PremiumStatus.Revoked){<button name="operation" value="revoke">Thu hồi Premium</button>}
-</form></section>
+@{
+    ViewData["Title"] = Model.Account?.Username ?? "Tài khoản";
+    var state = Model.Account?.AccountState;
+    var stateText = state switch { "Active" => "Hoạt động", "Disabled" => "Vô hiệu hóa", "Deleted" => "Đã xóa mềm", _ => state ?? "—" };
+    var stateClass = state switch { "Active" => "ok", "Disabled" => "warn", "Deleted" => "danger", _ => "" };
+}
+<div class="page-head">
+<div><a class="back" href="/admin/users">← Danh sách tài khoản</a><h1>@Model.Account?.Username</h1><p>@Model.Account?.Email · <span class="mono">@Model.Account?.Id</span></p></div>
+<div class="badges">
+<span class="badge @stateClass">@stateText</span>
+<span class="badge @(Model.Account?.Role == ApplicationRole.Admin ? "info" : "")">@Model.Account?.Role</span>
+@if (Model.Account?.EmailVerified == true) { <span class="badge ok">Email đã xác minh</span> } else { <span class="badge warn">Email chưa xác minh</span> }
+<span class="badge @(Model.Access?.HasPremium == true ? "info" : "")">Premium: @(Model.Access?.Status ?? "—")</span>
+</div>
+</div>
+@if (Model.Notice != null) { <p role="status" class="notice">@Model.Notice</p> }
+<div asp-validation-summary="All" class="error" role="alert"></div>
+
+<div class="detail">
+<div>
+<section><h2>Thông tin tài khoản</h2>
+<dl><dt>Đăng ký (UTC)</dt><dd>@Model.Account?.CreatedAt.ToString("yyyy-MM-dd HH:mm")</dd>
+<dt>Vai trò</dt><dd>@Model.Account?.Role</dd>
+<dt>Email</dt><dd>@Model.Account?.Email · @(Model.Account?.EmailVerified == true ? "đã xác minh" : "chưa xác minh")</dd>
+<dt>Phương thức đăng nhập</dt><dd>Mật khẩu: @(Model.HasPassword ? "Có" : "Không") · Google: @(Model.HasGoogle ? "Đã liên kết" : "Chưa liên kết")</dd></dl>
+</section>
 
 <section><h2>Thông tin hồ sơ</h2>
-@if(Model.Profile is {} p){
+@if (Model.Profile is {} p) {
 <dl><dt>Họ tên</dt><dd>@p.FullName</dd><dt>Ngày sinh / giới tính</dt><dd>@p.DateOfBirth / @p.Gender</dd>
 <dt>Chiều cao / cân nặng / mục tiêu</dt><dd>@p.HeightCm cm / @p.WeightKg kg / @p.TargetWeightKg kg</dd>
 <dt>BMI</dt><dd>@p.Bmi (@p.BmiCategory)</dd><dt>Thể lực / mục tiêu tập</dt><dd>@p.FitnessLevel / @p.Goal</dd>
 <dt>Lịch tập</dt><dd>@p.TrainingDaysPerWeek ngày/tuần · @p.PreferredWorkoutDurationMinutes phút/buổi</dd></dl>
 <details><summary>Câu trả lời đánh giá thể lực</summary><pre>@p.QuestionnaireAnswers</pre></details>
-}else{<p>Người dùng chưa tạo hồ sơ.</p>}
-</section>
-<section><h2>Mật khẩu</h2><p>@(Model.HasPassword ? "Đã có mật khẩu (lưu dạng băm, không thể xem mật khẩu gốc)." : "Tài khoản chưa có mật khẩu riêng.")</p>
-<form method="post" asp-page-handler="Recovery"><label><input asp-for="Confirm" required /> Gửi email để người dùng tự đặt lại mật khẩu.</label><button>Gửi yêu cầu reset</button></form>
-@if(Model.CanSetPassword){<p>Development: đặt mật khẩu trực tiếp. Chưa có cơ chế buộc đổi mật khẩu ở lần đăng nhập sau.</p><form method="post" asp-page-handler="Password" data-sensitive="true"><label>Mật khẩu mới <input asp-for="NewPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128" required /></label><label><input asp-for="Confirm" required /> Tôi xác nhận đặt lại mật khẩu cho @Model.Account?.Username và thu hồi các phiên đăng nhập cũ.</label><meter id="password-strength" min="0" max="4" value="0" aria-label="Độ khó đoán mật khẩu"></meter><span id="password-guidance" role="status"></span><button>Đặt lại mật khẩu</button></form>}</section>
-
-<section><h2>Phương thức đăng nhập</h2><p>Password: @(Model.HasPassword ? "Có" : "Không") · Google: @(Model.HasGoogle ? "Đã liên kết" : "Chưa liên kết")</p></section>
-<section><h2>Lịch sử quản trị gần nhất</h2>
-@if(Model.History.Count == 0){<p>Chưa có thao tác quản trị.</p>}
-else{<div class="table"><table><thead><tr><th>UTC</th><th>Thao tác</th><th>Quản trị viên</th><th>Lý do</th></tr></thead><tbody>
-@foreach(var entry in Model.History){<tr><td>@entry.CreatedAt.ToString("u")</td><td>@entry.Action</td><td>@(entry.AdminUserId?.ToString() ?? "Local operator")</td><td>@entry.Reason</td></tr>}
-</tbody></table></div><p>Hiển thị tối đa 50 thao tác mới nhất. Xem Nhật ký quản trị để duyệt thêm.</p>}
+} else { <p class="muted">Người dùng chưa tạo hồ sơ.</p> }
 </section>
 
-<section><h2>Vòng đời tài khoản: @Model.Account?.AccountState</h2>
-<p>Xóa mềm chặn đăng nhập và giữ hồ sơ, lịch sử cùng audit. Có thể khôi phục. Chưa hỗ trợ xóa vĩnh viễn.</p>
+<section><div class="section-head"><h2>Lịch sử quản trị gần nhất</h2><a href="/admin/audit">Nhật ký quản trị</a></div>
+@if (Model.History.Count == 0) { <p class="muted">Chưa có thao tác quản trị.</p> }
+else {
+<table><thead><tr><th>UTC</th><th>Thao tác</th><th>Quản trị viên</th><th>Lý do</th></tr></thead><tbody>
+@foreach (var entry in Model.History) { <tr><td class="nowrap">@entry.CreatedAt.ToString("yyyy-MM-dd HH:mm")</td><td>@entry.Action</td><td>@(entry.AdminUserId?.ToString() ?? "Local operator")</td><td>@entry.Reason</td></tr> }
+</tbody></table>
+<p class="muted">Hiển thị tối đa 50 thao tác mới nhất. Xem Nhật ký quản trị để duyệt thêm.</p>
+}
+</section>
+</div>
+
+<div>
+<section><h2>Quyền Premium demo</h2>
+<dl><dt>Trạng thái</dt><dd>@(Model.Access?.Status ?? "—")</dd><dt>Nguồn</dt><dd>@(Model.Access?.Source ?? "—")</dd>
+<dt>Hết hạn (UTC)</dt><dd>@(Model.Access?.ExpiresAt?.ToString("yyyy-MM-dd HH:mm") ?? (Model.Access?.HasPremium == true ? "Không thời hạn" : "—"))</dd></dl>
+<p class="muted">Thao tác chỉ ảnh hưởng quyền Premium. Không xóa tài khoản, questionnaire hoặc lịch sử tập.</p>
+<form method="post" data-sensitive="true"><input type="hidden" asp-for="ExpectedRevision"/>
+<label>Thời hạn tính từ hiện tại <select asp-for="Duration"><option value="7">7 ngày</option><option value="30">30 ngày</option><option value="180">180 ngày</option><option value="365">365 ngày</option><option value="custom">Tùy chọn UTC</option><option value="forever">Demo không thời hạn (chọn rõ ràng)</option></select></label>
+<label>Ngày hết hạn UTC (chỉ khi chọn “Tùy chọn UTC”) <input asp-for="CustomUtc" type="datetime-local"/></label>
+<label class="check"><input asp-for="Extend"/> Tôi chủ đích gia hạn quyền đang Active (ngày mới phải muộn hơn ngày hiện có).</label>
+<label>Lý do (không bắt buộc) <textarea asp-for="Reason" maxlength="1000"></textarea></label>
+<label class="check"><input asp-for="Confirm" required/> Tôi xác nhận thao tác cho @Model.Account?.Username — @Model.Account?.Email — @Model.Account?.Id.</label>
+<div class="actions"><button name="operation" value="grant">Cấp / gia hạn Premium demo</button>
+@if (Model.Entitlement != null && Model.Entitlement.Status != PremiumStatus.Revoked) { <button name="operation" value="revoke" class="btn-danger">Thu hồi Premium</button> }
+</div>
+</form></section>
+
+<section id="mat-khau"><h2>Mật khẩu</h2><p>@(Model.HasPassword ? "Đã có mật khẩu (lưu dạng băm, không thể xem mật khẩu gốc)." : "Tài khoản chưa có mật khẩu riêng.")</p>
+<form method="post" asp-page-handler="Recovery"><label class="check"><input asp-for="Confirm" required /> Gửi email để người dùng tự đặt lại mật khẩu.</label><button class="btn-secondary">Gửi yêu cầu reset</button></form>
+@if (Model.CanSetPassword) {
+<hr/>
+<p class="muted">Development: đặt mật khẩu trực tiếp. Chưa có cơ chế buộc đổi mật khẩu ở lần đăng nhập sau.</p>
+<form method="post" asp-page-handler="Password" data-sensitive="true"><label>Mật khẩu mới <input asp-for="NewPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128" required /></label>
+<meter id="password-strength" min="0" max="4" value="0" aria-label="Độ khó đoán mật khẩu"></meter> <span id="password-guidance" role="status" class="muted"></span>
+<label class="check"><input asp-for="Confirm" required /> Tôi xác nhận đặt lại mật khẩu cho @Model.Account?.Username và thu hồi các phiên đăng nhập cũ.</label>
+<button>Đặt lại mật khẩu</button></form>
+}
+</section>
+
+<section class="zone-danger"><h2>Vòng đời tài khoản</h2>
+<p>Trạng thái hiện tại: <span class="badge @stateClass">@stateText</span></p>
+<p class="muted">Xóa mềm chặn đăng nhập và giữ hồ sơ, lịch sử cùng audit. Có thể khôi phục. Chưa hỗ trợ xóa vĩnh viễn.</p>
 <form method="post" asp-page-handler="Lifecycle" data-sensitive="true">
 <label>Bước 1 — nhập username đích <input asp-for="TargetConfirmation" required autocomplete="off" /></label>
-<label><input asp-for="Confirm" required /> Bước 2 — tôi xác nhận thay đổi tài khoản này và thu hồi mọi phiên cũ.</label>
-<button name="operation" value="disable">Vô hiệu hóa</button> <button name="operation" value="restore">Kích hoạt lại</button>
-<button name="operation" value="sessions">Thu hồi phiên</button> <button name="operation" value="delete">Xác nhận xóa mềm</button>
+<label class="check"><input asp-for="Confirm" required /> Bước 2 — tôi xác nhận thay đổi tài khoản này và thu hồi mọi phiên cũ.</label>
+<div class="actions"><button name="operation" value="restore" class="btn-secondary">Kích hoạt lại</button>
+<button name="operation" value="sessions" class="btn-secondary">Thu hồi phiên</button>
+<button name="operation" value="disable" class="btn-danger">Vô hiệu hóa</button>
+<button name="operation" value="delete" class="btn-danger-solid">Xác nhận xóa mềm</button></div>
 </form></section>
+</div>
+</div>
 
 <script>
 const passwordInput=document.getElementById('NewPassword');

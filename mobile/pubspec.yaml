@@ -71,6 +71,8 @@ flutter:
     - assets/
     - assets/premium/premium_hero.png
     - assets/brand/
+    - assets/images/
+    - assets/sounds/
     - assets/exercises/plank/
     - assets/exercises/side-plank/
     - assets/exercises/modified-knee-plank/

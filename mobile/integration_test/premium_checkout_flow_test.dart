@@ -71,11 +71,10 @@ void main() {
         expect(qr, findsOneWidget);
         expect(find.text('Đang chờ thanh toán'), findsOneWidget);
         expect(find.textContaining('Thời gian còn lại'), findsOneWidget);
-        expect(find.text('Môi trường kiểm thử'), findsNothing);
-        expect(
-          find.text('QR mô phỏng — không dùng chuyển khoản thật'),
-          findsOneWidget,
-        );
+        expect(find.text('Quét mã để thanh toán'), findsOneWidget);
+        expect(find.textContaining('Tự đóng sau'), findsOneWidget);
+        expect(find.textContaining('mô phỏng'), findsNothing);
+        expect(find.textContaining('kiểm thử'), findsNothing);
         expect(
           find.descendant(of: qr, matching: find.byType(CustomPaint)),
           findsOneWidget,

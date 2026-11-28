@@ -20,6 +20,8 @@ import '../providers/premium_provider.dart';
 import '../providers/readiness_provider.dart';
 import '../models/profile/readiness_models.dart';
 import '../models/workout/workout_report.dart';
+import '../models/workout/progress_analytics.dart';
+import '../core/utils/device_time_zone.dart';
 import '../widgets/art/coreup_art.dart';
 import '../core/utils/minimum_loading_duration.dart';
 import '../providers/auth_provider.dart';
